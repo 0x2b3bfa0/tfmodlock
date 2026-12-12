@@ -54,10 +54,12 @@ func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 		return nil, err
 	}
 	data, err := os.ReadFile(filepath.Join(modules, "modules.json"))
-	if errors.Is(err, fs.ErrNotExist) && len(entries) == 0 {
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && len(entries) == 0:
 		return nil, errNoManifest
-	}
-	if err != nil {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("%s has packages but no modules.json", modules)
+	case err != nil:
 		return nil, fmt.Errorf("reading the module manifest: %w", err)
 	}
 	var manifest struct {
