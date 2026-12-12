@@ -1,0 +1,33 @@
+# init records Dirs relative or absolute, following TF_DATA_DIR.
+expand root/main.tf
+cd lib
+exec git init -q -b main
+exec git add -A
+exec git commit -q -m module
+exec git tag v1
+
+# Relative to the root; tfmodlock runs from elsewhere.
+env TF_DATA_DIR=data
+cd $WORK/root
+exec $TOOL init -input=false -no-color
+cd $WORK
+exec tfmodlock lock root
+cp root/tfmodlock.json relative.json
+env TF_DATA_DIR=
+exec tfmodlock verify -data-dir data root
+
+env TF_DATA_DIR=$WORK/absolute
+cd $WORK/root
+exec $TOOL init -input=false -no-color
+cd $WORK
+exec tfmodlock lock root
+cmp root/tfmodlock.json relative.json
+env TF_DATA_DIR=
+exec tfmodlock verify -data-dir $WORK/absolute root
+
+-- root/main.tf --
+module "a" {
+  source = "git::file://$WORK/lib?ref=v1"
+}
+-- lib/main.tf --
+output "a" { value = 1 }

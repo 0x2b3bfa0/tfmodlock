@@ -1,0 +1,89 @@
+# Lock git modules, then move a tag and remove a call.
+expand root/main.tf lib/main.tf c.tf
+
+# nested is called by lib, which also has hidden files and a symlink.
+cd nested
+exec git init -q -b main
+exec git add -A
+exec git commit -q -m module
+exec git tag v1
+cd ../lib
+symlink link -> child
+exec git init -q -b main
+exec git add -A
+exec git commit -q -m module
+exec git tag v1
+
+cd ../root
+exec $TOOL init -input=false -no-color
+exec tfmodlock lock
+grep -count=2 '"visible"' tfmodlock.json
+grep '"hidden"' tfmodlock.json
+cp tfmodlock.json $WORK/locked
+
+# Which copy gets the hidden files varies; the result must not.
+exec sh $WORK/reinit.sh
+
+# A moved tag, of a module called by another module.
+cp $WORK/changed.tf $WORK/nested/main.tf
+exec git -C $WORK/nested commit -q -a -m change
+exec git -C $WORK/nested tag -f v1
+rm .terraform
+exec $TOOL init -input=false -no-color
+! exec tfmodlock verify
+stderr 'files changed: git::file://'${WORK@R}/nested
+! exec tfmodlock lock
+stderr 'content differs from the lock'
+exec git -C $WORK/nested tag -f v1 HEAD~1
+
+# init keeps a removed call in a reused data directory, so the stale lock only
+# shows on a fresh one.
+rm .terraform
+cp $WORK/c.tf c.tf
+exec $TOOL init -input=false -no-color
+exec tfmodlock lock -accept-changed
+rm main.tf
+exec $TOOL init -input=false -no-color
+exec tfmodlock verify
+rm .terraform
+exec $TOOL init -input=false -no-color
+! exec tfmodlock verify
+stderr 'locked but not installed .*fresh data directory'
+
+-- reinit.sh --
+set -e
+for i in 1 2 3 4 5; do
+	rm -rf .terraform
+	$TOOL init -input=false -no-color
+	tfmodlock verify
+	tfmodlock lock
+	cmp tfmodlock.json "$WORK/locked"
+done
+-- root/main.tf --
+module "a" {
+  source = "git::file://$WORK/lib?ref=v1"
+}
+module "b" {
+  source = "git::file://$WORK/lib?ref=v1"
+}
+-- c.tf --
+module "c" {
+  source = "git::file://$WORK/nested?ref=v1"
+}
+-- lib/main.tf --
+module "nested" {
+  source = "git::file://$WORK/nested?ref=v1"
+}
+module "child" {
+  source = "./child"
+}
+-- lib/child/main.tf --
+output "c" { value = 1 }
+-- lib/.hidden --
+h
+-- lib/.dir/file --
+h
+-- nested/main.tf --
+output "n" { value = 1 }
+-- changed.tf --
+output "n" { value = 2 }

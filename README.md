@@ -137,7 +137,7 @@ a local source that `init` links to, rather than copies, keeps your `.git`.
 
 ```sh
 go test ./...                              # unit tests
-go test -tags integration ./integration/   # needs terraform, tofu and network
+go test -tags integration ./...            # needs terraform, tofu and network
 ```
 
 The integration tests check the `init` behavior described above, so run them

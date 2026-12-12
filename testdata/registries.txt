@@ -1,0 +1,20 @@
+# One lock serves both tools once each has added its registry address.
+exec $TOOL init -input=false -no-color
+exec tfmodlock lock
+
+rm .terraform
+exec $OTHER init -input=false -no-color
+! exec tfmodlock verify
+stderr 'not in the lock'
+exec tfmodlock lock
+exec tfmodlock verify
+
+rm .terraform
+exec $TOOL init -input=false -no-color
+exec tfmodlock verify
+
+-- main.tf --
+module "label" {
+  source  = "cloudposse/label/null"
+  version = "0.25.0"
+}
