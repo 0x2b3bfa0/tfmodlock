@@ -1,3 +1,6 @@
+> [!NOTE]
+> This whole project was coded with Claude Opus 5.5.
+
 # tfmodlock
 
 A lock file for Terraform and OpenTofu **modules**.
@@ -9,9 +12,6 @@ downloaded and fails on any difference: no severity levels, no heuristics.
 
 It does not lock providers (`.terraform.lock.hcl` does), scan what modules do,
 download anything or update versions.
-
-> [!NOTE]
-> This whole project was coded with Claude Opus 5.5.
 
 ## Usage
 
