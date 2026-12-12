@@ -1,14 +1,13 @@
 # Lock git modules, then move a tag and remove a call.
 expand root/main.tf lib/main.tf c.tf
 
-# nested is called by lib, which also has hidden files and a symlink.
+# nested is called by lib, which also has hidden files.
 cd nested
 exec git init -q -b main
 exec git add -A
 exec git commit -q -m module
 exec git tag v1
 cd ../lib
-symlink link -> child
 exec git init -q -b main
 exec git add -A
 exec git commit -q -m module

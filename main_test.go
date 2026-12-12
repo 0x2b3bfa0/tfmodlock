@@ -150,10 +150,10 @@ func TestExitCodes(t *testing.T) {
 		want  int
 		files map[string]string
 	}{
-		"stray entry":      {1, map[string]string{mods + "stray": ""}},
-		"escaping symlink": {1, map[string]string{mods + "a/l": "-> .."}},
-		"unparseable":      {1, map[string]string{mods + "modules.json": "{"}},
-		"bad lock":         {2, map[string]string{"tfmodlock.json": "{"}},
+		"stray entry": {1, map[string]string{mods + "stray": ""}},
+		"symlink":     {1, map[string]string{mods + "a/l": "-> main.tf"}},
+		"unparseable": {1, map[string]string{mods + "modules.json": "{"}},
+		"bad lock":    {2, map[string]string{"tfmodlock.json": "{"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := fixture(t)

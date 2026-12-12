@@ -91,21 +91,20 @@ The first call to a package gets the full download. Later calls get a
 ([OpenTofu does the same](https://github.com/opentofu/opentofu/blob/main/internal/copy/copy_dir.go)),
 and which call comes first varies between runs. So each package has two hashes:
 
-- `visible`: files and symlinks without a dot-prefixed path component. Every
+- `visible`: files without a dot-prefixed path component. Every
   copy must match it.
 - `hidden`: the rest, except `.git`. A copy has all of them or none, and at
   least one copy must have them.
 
 Hashes are the `h1:` hashes of Go's `go.sum`, computed with
 [`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash) over file
-names and contents. A symlink is listed as such, with its target as content.
-(`dirhash.HashDir` would not do: it gives one hash, includes `.git` and follows
-symlinks.)
+names and contents. (`dirhash.HashDir` would not do: it gives one hash, includes
+`.git` and follows symlinks.)
 
 Besides changed, added and removed packages, it fails on:
 
-- symlinks that leave their package,
-- files that are not regular files, directories or symlinks,
+- symlinks inside a package, and other files that are not regular files or
+  directories,
 - names that differ only in case,
 - anything unexpected in `.terraform/modules`,
 - copies of a package that differ.
@@ -134,8 +133,9 @@ a local source that `init` links to, rather than copies, keeps your `.git`.
   export GIT_CONFIG_KEY_1=core.eol GIT_CONFIG_VALUE_1=lf
   ```
 
-  `core.eol` covers repositories whose `.gitattributes` marks files as text. If
-  modules contain symlinks, also set `core.symlinks` to `true` on Windows.
+  `core.eol` covers repositories whose `.gitattributes` marks files as text.
+- A module that ships a symlink cannot be locked. Go likewise leaves symlinks
+  out of the modules that `go.sum` covers.
 - Run after a fresh `init`. A reused data directory can report false
   differences, and `init` keeps removed module calls in it, so `lock` would
   keep them too.

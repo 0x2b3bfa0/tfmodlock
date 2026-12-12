@@ -12,7 +12,6 @@ import (
 func TestUnixErrors(t *testing.T) {
 	rejects(t, map[string]map[string]string{
 		"newline in a name": {"a\nb": "x"},
-		"newline in a link": {"a\nb": "-> a"},
 	})
 
 	dir := t.TempDir()

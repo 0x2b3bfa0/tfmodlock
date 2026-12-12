@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -22,18 +21,15 @@ type observed struct {
 	hashes
 }
 
-// Marks a symlink in the list of names; no real file name contains NUL.
-const symlink = "\x00symlink"
-
-// hashTree hashes the files and symlinks under root, keeping those with a
-// dot-prefixed path component apart and skipping anything in or named .git.
+// hashTree hashes the files under root, keeping those with a dot-prefixed path
+// component apart and skipping anything in or named .git. It rejects symlinks,
+// except for root itself: nothing else is read the way it was hashed.
 func hashTree(root string) (hashes, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return hashes{}, err
 	}
 	var paths, visible, hidden []string
-	targets := map[string]string{}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || path == root {
 			return err
@@ -51,24 +47,16 @@ func hashTree(root string) (hashes, error) {
 		name = filepath.ToSlash(name)
 		paths = append(paths, name)
 
-		entry := name
-		switch {
-		case d.IsDir():
+		if d.IsDir() {
 			return nil
-		case d.Type() == fs.ModeSymlink:
-			target, err := checkLink(root, path)
-			if err != nil {
-				return err
-			}
-			entry += symlink
-			targets[entry] = filepath.ToSlash(target) // same hash on Windows
-		case !d.Type().IsRegular():
-			return fmt.Errorf("%s: not a file, directory or symlink", path)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s: symlinks and special files are not supported", path)
 		}
 		if strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
-			hidden = append(hidden, entry)
+			hidden = append(hidden, name)
 		} else {
-			visible = append(visible, entry)
+			visible = append(visible, name)
 		}
 		return nil
 	})
@@ -79,11 +67,8 @@ func hashTree(root string) (hashes, error) {
 		return hashes{}, fmt.Errorf("%s: %w", root, err)
 	}
 
-	open := func(entry string) (io.ReadCloser, error) {
-		if target, ok := targets[entry]; ok {
-			return io.NopCloser(strings.NewReader(target)), nil
-		}
-		return os.Open(filepath.Join(root, entry))
+	open := func(name string) (io.ReadCloser, error) {
+		return os.Open(filepath.Join(root, name))
 	}
 	var h hashes
 	if h.visible, err = dirhash.Hash1(visible, open); err != nil {
@@ -118,29 +103,6 @@ func observe(pkgs []pkg) ([]observed, error) {
 	return all, nil
 }
 
-// checkLink returns the target of a symlink, which must stay inside root.
-func checkLink(root, path string) (string, error) {
-	target, err := os.Readlink(path)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		// Dangling: all we can check is where the target points.
-		resolved, err = target, nil
-		if !filepath.IsAbs(target) {
-			resolved = filepath.Join(filepath.Dir(path), target)
-		}
-	}
-	if err != nil {
-		return "", err
-	}
-	if rel, err := filepath.Rel(root, resolved); err != nil || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("%s: symlink points outside the package: %s", path, target)
-	}
-	return target, nil
-}
-
 // checkCase rejects paths that a case-insensitive volume cannot tell apart.
 func checkCase(paths []string) error {
 	seen := map[string]string{}
@@ -156,7 +118,7 @@ func checkCase(paths []string) error {
 
 // removeGit deletes everything named .git in the packages. WalkDir follows no
 // symlinks, so a package installed as a link to a local directory, or a link
-// inside a package, never leads to deleting outside the data directory.
+// inside a package, never leads to deleting outside the package.
 func removeGit(pkgs []pkg) error {
 	for _, p := range pkgs {
 		for _, dir := range p.dirs {

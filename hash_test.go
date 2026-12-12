@@ -106,7 +106,6 @@ func TestDetects(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"changed bytes":      {"a": "c", "b": "line\n"},
 		"renamed file":       {"c": "b", "b": "line\n"},
-		"file to symlink":    {"a": "-> b", "b": "line\n"},
 		"CRLF instead of LF": {"a": "b", "b": "line\r\n"},
 	} {
 		if hashOf(t, files).visible == before {
@@ -115,15 +114,17 @@ func TestDetects(t *testing.T) {
 	}
 }
 
-func TestErrors(t *testing.T) {
+func TestRejectsSymlinks(t *testing.T) {
 	outside := t.TempDir()
 	writeTree(t, outside, map[string]string{"f": "x"})
 	rejects(t, map[string]map[string]string{
-		"absolute link outside": {"l": "-> " + filepath.Join(outside, "f")},
-		"relative link outside": {"l": "-> .."},
-		"dangling link outside": {"l": "-> ../missing"},
-		"hidden link outside":   {".l": "-> .."},
-		"link through a link":   {"d/self": "-> .", "l": "-> d/self/../.."},
+		"to a file":      {"a": "x", "l": "-> a"},
+		"to a directory": {"d/f": "x", "l": "-> d"},
+		"dangling":       {"l": "-> missing"},
+		"hidden":         {"a": "x", ".l": "-> a"},
+		"outside":        {"l": "-> " + filepath.Join(outside, "f")},
+		// Reads as inside the package, resolves outside it.
+		"dangling through a link": {"d/self": "-> .", "l": "-> d/self/../../missing"},
 	})
 }
 
@@ -137,11 +138,6 @@ func rejects(t *testing.T, trees map[string]map[string]string) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-}
-
-func TestDanglingInsideAllowed(t *testing.T) {
-	// A later copy of a package lacks hidden files, so links to them dangle.
-	hashOf(t, map[string]string{"l": "-> .missing", "d/l": "-> ../missing/f"})
 }
 
 func TestCaseCollision(t *testing.T) {
@@ -171,16 +167,9 @@ func TestCaseCollision(t *testing.T) {
 	}
 }
 
-func TestSymlinkDir(t *testing.T) {
-	got := hashOf(t, map[string]string{"d/f": "x", "link": "-> d"})
-	if want := h1("d/f", "x", "link\x00symlink", "d"); got.visible != want {
-		t.Errorf("got %s, want %s", got.visible, want)
-	}
-}
-
 func TestSymlinkRoot(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{"a": "x", "l": "-> " + filepath.Join(dir, "a")})
+	writeTree(t, dir, map[string]string{"a": "x"})
 	link := filepath.Join(t.TempDir(), "root")
 	check(t, os.Symlink(dir, link))
 	got, err := hashTree(link)
