@@ -5,7 +5,10 @@ A lock file for Terraform and OpenTofu **modules**.
 `.terraform.lock.hcl` pins providers, but not modules. A moved tag or a
 re-published release silently changes the code that the next `init` downloads,
 including modules called by other modules. `tfmodlock` records what was
-downloaded and fails on any difference.
+downloaded and fails on any difference: no severity levels, no heuristics.
+
+It does not lock providers (`.terraform.lock.hcl` does), scan what modules do,
+download anything or update versions.
 
 ## Usage
 
@@ -48,25 +51,70 @@ the lock lists only the host of the tool that wrote it.
 
 Exit codes: `0` ok, `1` verification failed, `2` usage or runtime error.
 
+## The lock file
+
+One `tfmodlock.json` per root module, with stable ordering so diffs stay small:
+
+```json
+{
+  "version": 1,
+  "packages": [
+    {
+      "sources": [
+        "registry.opentofu.org/cloudposse/label/null",
+        "registry.terraform.io/cloudposse/label/null"
+      ],
+      "version": "0.25.0",
+      "visible": "h1:...",
+      "hidden": "h1:..."
+    }
+  ]
+}
+```
+
+A package is a source (without any `//subdir`) at a version; non-registry sources
+have no `version`. `sources` lists every address it has been locked under, with
+the registry host as `init` records it. The two default hosts share an entry only
+while their content is identical.
+
 ## How it works
 
 `init` lists every module call in `.terraform/modules/modules.json` and
 downloads each package below `.terraform/modules`. `tfmodlock` hashes each
-package as a whole and compares the hashes with `tfmodlock.json`. Apart from deleting
-`.git`, it only reads the data directory. It never uses the network and never runs Terraform. Local
-modules of your own configuration are not locked.
+package **as a whole**, not only the `//subdir` that is called, because code can
+reach the rest with `../`. Apart from deleting `.git`, it only reads the data
+directory. It never uses the network and never runs Terraform. Local modules of
+your own configuration are not locked.
+
+The first call to a package gets the full download. Later calls get a
+[copy without dot files](https://github.com/hashicorp/terraform/blob/v1.15.3/internal/copy/copy_dir.go)
+([OpenTofu does the same](https://github.com/opentofu/opentofu/blob/main/internal/copy/copy_dir.go)),
+and which call comes first varies between runs. So each package has two hashes:
+
+- `visible`: files and symlinks without a dot-prefixed path component. Every
+  copy must match it.
+- `hidden`: the rest, except `.git`. A copy has all of them or none, and at
+  least one copy must have them.
 
 Hashes are the `h1:` hashes of Go's `go.sum`, computed with
-[`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash). Each
-package has two:
+[`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash) over file
+names and contents. A symlink is listed as such, with its target as content.
+(`dirhash.HashDir` would not do: it gives one hash, includes `.git` and follows
+symlinks.)
 
-- `visible`: files and symlinks without a dot-prefixed path component.
-- `hidden`: the rest, except `.git`. When a package is called more than once,
-  `init` leaves these out of all copies but one, and which one varies.
+Besides changed, added and removed packages, it fails on:
 
-It also fails on symlinks that leave their package, special files, names that
-differ only in case, unexpected files in `.terraform/modules`, and copies of a
-package that differ.
+- symlinks that leave their package,
+- files that are not regular files, directories or symlinks,
+- names that differ only in case,
+- anything unexpected in `.terraform/modules`,
+- copies of a package that differ.
+
+Neither [Terraform](https://github.com/hashicorp/terraform) nor
+[OpenTofu](https://github.com/opentofu/opentofu) reads `.git` in installed
+modules, as far as a review of the source of Terraform 1.15.3 and OpenTofu could
+tell, so deleting it does not affect them. The deletion never follows symlinks:
+a local source that `init` links to, rather than copies, keeps your `.git`.
 
 ## Limitations
 
@@ -84,6 +132,16 @@ package that differ.
   the registry resolves to, even from inside another module. `init` downloads
   it once and puts the hidden files under only one of the two, at random, so
   `verify` fails intermittently.
+
+## Development
+
+```sh
+go test ./...                              # unit tests
+go test -tags integration ./integration/   # needs terraform, tofu and network
+```
+
+The integration tests check the `init` behavior described above, so run them
+when upgrading Terraform (tested: 1.15.3) or OpenTofu (tested: 1.11.1).
 
 ## Prior art
 
