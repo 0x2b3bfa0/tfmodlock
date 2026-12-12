@@ -157,6 +157,13 @@ func TestCaseCollision(t *testing.T) {
 	if _, err := hashTree(dir); err == nil {
 		t.Error("A and a: no error")
 	}
+
+	// Only the directory names collide, so the walk must check those too.
+	dir = t.TempDir()
+	writeTree(t, dir, map[string]string{"A/x": "x", "a/y": "y"})
+	if _, err := hashTree(dir); err == nil {
+		t.Error("A/x and a/y: no error")
+	}
 }
 
 func TestSymlinkDir(t *testing.T) {
