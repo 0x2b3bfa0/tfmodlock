@@ -27,7 +27,12 @@ In CI, on a fresh checkout:
 ```sh
 terraform init
 tfmodlock verify
+terraform plan
 ```
+
+Run `verify` right after `init`, before `plan`: some modules write into their
+own directory, for example an `archive_file` output under `path.module`, and a
+later `verify` would report that as a change.
 
 ```
 tfmodlock lock   [-data-dir DIR] [-accept-changed] [ROOT]
@@ -76,8 +81,9 @@ One `tfmodlock.json` per root module, with stable ordering so diffs stay small:
 
 A package is a source (without any `//subdir`) at a version; non-registry sources
 have no `version`. `sources` lists every address it has been locked under, with
-the registry host as `init` records it. The two default hosts share an entry only
-while their content is identical.
+the registry host as `init` records it, minus any credentials: the user and
+password of a URL, and the `sshkey` and `aws_*` parameters of go-getter. The two
+default hosts share an entry only while their content is identical.
 
 ## How it works
 
@@ -136,6 +142,11 @@ The deletion never follows symlinks, so it stays inside the downloaded packages.
 - Run after a fresh `init`. A reused data directory can report false
   differences, and `init` keeps removed module calls in it, so `lock` would
   keep them too.
+- It reads what `init` leaves in `.terraform/modules`, including `modules.json`,
+  which neither tool documents. A draft OpenTofu design
+  ([opentofu/opentofu#4071](https://github.com/opentofu/opentofu/pull/4071))
+  would move packages to a shared read-only cache and drop `modules.json`; if it
+  ships, `tfmodlock` will not work with that OpenTofu version.
 
 ## Development
 
@@ -152,6 +163,17 @@ them when upgrading Terraform (tested: 1.15.3) or OpenTofu (tested: 1.11.1).
 - The open requests to lock modules:
   [hashicorp/terraform#31301](https://github.com/hashicorp/terraform/issues/31301) and
   [opentofu/opentofu#586](https://github.com/opentofu/opentofu/issues/586).
+- [hashicorp/terraform#17110](https://github.com/hashicorp/terraform/issues/17110),
+  where hashing `.terraform/modules` after `init` was
+  [suggested](https://github.com/hashicorp/terraform/issues/17110#issuecomment-358171806)
+  as a stopgap, and
+  [hashicorp/terraform#37394](https://github.com/hashicorp/terraform/pull/37394),
+  a closed attempt, with
+  [why it was not taken](https://github.com/hashicorp/terraform/pull/37394#issuecomment-3156669088).
+- [terrahash](https://github.com/ned1313/terrahash): a module lock file with
+  `init`, `check` and `upgrade` commands; early-stage.
+- [terraform-null-module-lock](https://github.com/Invicton-Labs/terraform-null-module-lock):
+  a module that checks another module's hash from inside the configuration.
 - [tfcap](https://github.com/r-morato/tfcap): locks module content and reports
   what each module can do.
 - [tofulock](https://github.com/Conalh/tofulock): locks the commit behind each
@@ -164,7 +186,9 @@ them when upgrading Terraform (tested: 1.15.3) or OpenTofu (tested: 1.11.1).
   does not check content.
 - Pinning Git sources to a
   [commit SHA](https://developer.hashicorp.com/terraform/language/block/module#install-a-specific-revision):
-  covers only Git, and only the calls you write yourself.
+  covers only Git, and only the calls you write yourself. Likewise OCI `digest=`
+  and go-getter `checksum=` sources, and the OpenTofu registry, which
+  [serves releases pinned to a commit](https://github.com/opentofu/registry/pull/4113).
 - Go's [`go.sum`](https://go.dev/ref/mod#go-sum-files), the model for this tool.
 
 ## License
