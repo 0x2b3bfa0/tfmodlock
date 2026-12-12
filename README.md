@@ -24,12 +24,18 @@ tfmodlock verify
 ```
 
 ```
-tfmodlock lock   [-data-dir DIR] [-accept-changed] [ROOT]
-tfmodlock verify [-data-dir DIR] [ROOT]
+tfmodlock lock   [-data-dir DIR] [-keep-git] [-accept-changed] [ROOT]
+tfmodlock verify [-data-dir DIR] [-keep-git] [ROOT]
 ```
 
 `ROOT` defaults to `.`. The data directory is `-data-dir`, else `TF_DATA_DIR`,
 else `.terraform`; relative paths start at `ROOT`.
+
+Both commands **delete everything named `.git`** inside downloaded packages.
+Its contents differ between downloads, so they cannot be hashed, yet module code
+could read them. A module that runs Git in its own directory will then find
+_your_ repository instead. Pass `-keep-git` to leave `.git` alone. Run `verify`
+again after anything that downloads modules, such as `init -upgrade`.
 
 If you remove the last module call, delete `tfmodlock.json`.
 
@@ -46,8 +52,8 @@ Exit codes: `0` ok, `1` verification failed, `2` usage or runtime error.
 
 `init` lists every module call in `.terraform/modules/modules.json` and
 downloads each package below `.terraform/modules`. `tfmodlock` hashes each
-package as a whole and compares the hashes with `tfmodlock.json`. It only reads
-the data directory, never uses the network and never runs Terraform. Local
+package as a whole and compares the hashes with `tfmodlock.json`. Apart from deleting
+`.git`, it only reads the data directory. It never uses the network and never runs Terraform. Local
 modules of your own configuration are not locked.
 
 Hashes are the `h1:` hashes of Go's `go.sum`, computed with
@@ -65,7 +71,8 @@ package that differ.
 ## Limitations
 
 - The first `lock` trusts what was downloaded.
-- `.git` is not hashed, so a module that reads files from it is not covered.
+- `.git` is not hashed. With `-keep-git`, or for a local source that `init`
+  links to instead of copying, a module that reads files from it is not covered.
 - Permissions are ignored: a change to an executable bit goes unnoticed.
 - There is no public checksum log as in Go, and `init` produces the files under
   your own Git settings.

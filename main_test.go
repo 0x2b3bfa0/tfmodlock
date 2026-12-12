@@ -178,8 +178,9 @@ func TestExitCodes(t *testing.T) {
 	})
 }
 
-func TestReadOnly(t *testing.T) {
+func TestKeepGit(t *testing.T) {
 	root := fixture(t)
+	writeTree(t, root, map[string]string{mods + "a/.git/config": "c"})
 	snapshot := func() string {
 		var s strings.Builder
 		check(t, filepath.WalkDir(filepath.Join(root, ".terraform"), func(path string, d fs.DirEntry, err error) error {
@@ -200,9 +201,48 @@ func TestReadOnly(t *testing.T) {
 		return s.String()
 	}
 	before := snapshot()
-	expect(t, 0, "lock", root)
-	expect(t, 0, "verify", root)
+	expect(t, 0, "lock", "-keep-git", root)
+	expect(t, 0, "verify", "-keep-git", root)
 	if snapshot() != before {
 		t.Error("data directory changed")
+	}
+}
+
+func TestRemovesGit(t *testing.T) {
+	for _, command := range []string{"lock", "verify"} {
+		root := fixture(t)
+		expect(t, 0, "lock", root)
+		writeTree(t, root, map[string]string{
+			".git/config":             "c", // the user's own repository
+			mods + "a/.git/config":    "c",
+			mods + "a/sub/.git":       "gitdir: x",
+			mods + "a/.github/ci.yml": "x",
+		})
+		expect(t, 0, "lock", "-keep-git", "-accept-changed", root) // records .github
+		expect(t, 0, command, root)
+		for path, want := range map[string]bool{
+			".git/config":             true,
+			mods + "a/.git":           false,
+			mods + "a/sub/.git":       false,
+			mods + "a/.github/ci.yml": true,
+		} {
+			if _, err := os.Lstat(filepath.Join(root, path)); (err == nil) != want {
+				t.Errorf("%s: %s exists: %v, want %v", command, path, err == nil, want)
+			}
+		}
+	}
+}
+
+// A local source is installed as a symlink to the user's own directory.
+func TestKeepsGitBehindSymlink(t *testing.T) {
+	root := fixture(t)
+	own := t.TempDir()
+	writeTree(t, own, map[string]string{"main.tf": "x", ".git/config": "c"})
+	check(t, os.RemoveAll(filepath.Join(root, mods, "a")))
+	check(t, os.Symlink(own, filepath.Join(root, mods, "a")))
+	expect(t, 0, "lock", root)
+	expect(t, 0, "verify", root)
+	if _, err := os.Stat(filepath.Join(own, ".git/config")); err != nil {
+		t.Error("removed a repository outside the data directory:", err)
 	}
 }

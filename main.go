@@ -15,8 +15,8 @@ import (
 )
 
 const usage = `usage:
-  tfmodlock lock   [-data-dir DIR] [-accept-changed] [ROOT]
-  tfmodlock verify [-data-dir DIR] [ROOT]`
+  tfmodlock lock   [-data-dir DIR] [-keep-git] [-accept-changed] [ROOT]
+  tfmodlock verify [-data-dir DIR] [-keep-git] [ROOT]`
 
 const (
 	exitOK     = iota
@@ -38,6 +38,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
 	dataDir := flags.String("data-dir", "", "")
+	keepGit := flags.Bool("keep-git", false, "")
 	var acceptChanged bool
 	if command == "lock" {
 		flags.BoolVar(&acceptChanged, "accept-changed", false, "")
@@ -90,6 +91,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	} else if err != nil {
 		return fail(err)
+	}
+	// .git cannot be hashed, as it differs between downloads, and so module
+	// code must not get to read it.
+	if !*keepGit {
+		if err := removeGit(pkgs); err != nil {
+			return fail(err)
+		}
 	}
 	obs, err := observe(pkgs)
 	if err != nil {

@@ -123,3 +123,29 @@ func checkCase(paths []string) error {
 	}
 	return nil
 }
+
+// removeGit deletes everything named .git in the packages. WalkDir follows no
+// symlinks, so a package installed as a link to a local directory, or a link
+// inside a package, never leads to deleting outside the data directory.
+func removeGit(pkgs []pkg) error {
+	for _, p := range pkgs {
+		for _, dir := range p.dirs {
+			err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+				if err != nil || d.Name() != ".git" || path == dir {
+					return err
+				}
+				if err := os.RemoveAll(path); err != nil {
+					return err
+				}
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

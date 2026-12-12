@@ -15,7 +15,9 @@ fails when anything differs. It is a small Go tool, in a repository under
 - Lock every downloaded module package, direct and transitive, for Terraform and OpenTofu.
 - Fail on any difference. No severity levels, no heuristics.
 - Same input, same lock file: across runs, machines, Linux and macOS.
-- Read-only towards `.terraform`; no network access; never runs Terraform itself.
+- The only change to `.terraform` is deleting `.git` inside packages, unless `-keep-git`
+  is given (added after approval, at the owner's request). Deletion never follows
+  symlinks. No network access; never runs Terraform itself.
 - A README that cites prior art.
 
 - Short, simple and explainable code: one small package, the standard library plus
