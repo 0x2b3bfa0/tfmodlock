@@ -7,12 +7,12 @@ re-published release silently changes the code that the next `init` downloads,
 including modules called by other modules. `tfmodlock` records what was
 downloaded and fails on any difference: no severity levels, no heuristics.
 
-> [!NOTE]
-> This whole project was coded with Claude Sonnet 5.5 in Claude Code, with a
-> code review by Claude Opus 5.5.
-
 It does not lock providers (`.terraform.lock.hcl` does), scan what modules do,
 download anything or update versions.
+
+> [!NOTE]
+> This whole project was coded with Claude Sonnet 5.5 in Claude Code, and Claude
+> Opus 5.5 reviewed its first version.
 
 ## Usage
 
