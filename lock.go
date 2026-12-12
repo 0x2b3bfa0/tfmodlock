@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -32,13 +32,10 @@ func readLock(path string) (lockFile, error) {
 	if err != nil {
 		return f, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
+	// json/v2, unlike v1, rejects repeated and differently cased member names,
+	// which a hand-resolved merge conflict could leave behind, and trailing data.
+	if err := jsonv2.Unmarshal(data, &f, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return f, fmt.Errorf("%s: %w", path, err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return f, fmt.Errorf("%s: data after the lock", path)
 	}
 	if f.Version != 1 {
 		return f, fmt.Errorf("%s: unsupported version %d", path, f.Version)
@@ -128,7 +125,9 @@ func verify(f lockFile, obs []observed) []string {
 	}
 	for _, e := range f.Packages {
 		if !slices.ContainsFunc(e.Sources, func(s string) bool { return installed(obs, s, e.Version) }) {
-			report("locked but not installed", strings.Join(e.Sources, ", "), e.Version)
+			// init keeps removed calls in a reused data directory.
+			report("locked but not installed (if removed, run init on a fresh data directory, then lock)",
+				strings.Join(e.Sources, ", "), e.Version)
 		}
 	}
 	return problems

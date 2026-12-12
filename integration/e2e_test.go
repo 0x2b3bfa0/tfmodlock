@@ -106,20 +106,19 @@ func TestEndToEnd(t *testing.T) {
 			tfmodlock(t, root, 1, "lock")
 			git(t, repo, "tag", "-f", "v1", "HEAD~1")
 
-			// Remove a call and init again in place.
+			// init keeps a removed call in a reused data directory, so the stale
+			// lock only shows on a fresh one.
 			freshInit(t, tool, root)
-			writeTree(t, root, map[string]string{"main.tf": moduleCall("a", lib+"?ref=v1")})
+			writeTree(t, root, map[string]string{"main.tf": both + moduleCall("c", nested+"?ref=v1")})
 			initRoot(t, tool, root)
-			cmd := exec.Command(binary, "verify")
-			cmd.Dir = root
-			out, err := cmd.CombinedOutput()
-			t.Logf("verify in a reused data directory: %v\n%s", err, out)
-			if err != nil && (!strings.Contains(string(out), filepath.Join(".terraform", "modules", "b")) ||
-				!strings.Contains(string(out), "fresh data directory")) {
-				t.Errorf("unhelpful failure:\n%s", out)
-			}
-			freshInit(t, tool, root)
+			tfmodlock(t, root, 0, "lock", "-accept-changed")
+			writeTree(t, root, map[string]string{"main.tf": moduleCall("c", nested+"?ref=v1")})
+			initRoot(t, tool, root)
 			tfmodlock(t, root, 0, "verify")
+			freshInit(t, tool, root)
+			if out := tfmodlock(t, root, 1, "verify"); !strings.Contains(out, "fresh data directory") {
+				t.Errorf("no hint:\n%s", out)
+			}
 		})
 	}
 }

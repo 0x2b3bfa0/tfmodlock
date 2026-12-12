@@ -83,7 +83,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	pkgs, err := loadPackages(root, data)
 	// Without a manifest nothing is installed, which is only fine if nothing
 	// is locked either.
-	if err != nil && !(errors.Is(err, errNoManifest) && len(old.Packages) == 0) {
+	if errors.Is(err, errNoManifest) {
+		if len(old.Packages) > 0 {
+			// A configuration without module calls has no manifest either.
+			return refuse([]string{err.Error()}, "\ntfmodlock: if no module is called any more, delete "+lockPath)
+		}
+	} else if err != nil {
 		return fail(err)
 	}
 	obs, err := observe(pkgs)

@@ -58,6 +58,8 @@ func TestReadRejects(t *testing.T) {
 		"unknown prefix":  strings.Replace(good, `h1:a`, `h2:a`, 1),
 		"unknown hidden":  strings.Replace(good, `"visible"`, `"hidden": "h2:a", "visible"`, 1),
 		"duplicate entry": strings.Replace(good, `}]`, `}, {"sources": ["s"], "visible": "h1:b"}]`, 1),
+		"repeated member": strings.Replace(good, `"visible"`, `"visible": "h1:stale", "visible"`, 1),
+		"member case":     strings.Replace(good, `"visible"`, `"VISIBLE"`, 1),
 		"trailing data":   good + good,
 		"trailing brace":  good + "}",
 		"merge conflict":  "<<<<<<< HEAD\n" + good + "\n=======\n" + good + "\n>>>>>>> x\n",
@@ -147,6 +149,9 @@ func TestVerify(t *testing.T) {
 	}
 	if got := verify(lockOf(locked("", "v", "", "s")), []observed{{"s", "", "v", "h"}}); len(got) != 1 {
 		t.Errorf("hidden appeared: %v", got)
+	}
+	if got := verify(lock, nil); len(got) != 1 || !strings.Contains(got[0], "fresh data directory") {
+		t.Errorf("no hint for a stale lock: %v", got)
 	}
 	got := verify(lockOf(locked("", "v", "", "s"), locked("", "v", "", "r")), nil)
 	if len(got) != 2 || !strings.Contains(got[0], "s") || !strings.Contains(got[1], "r") {

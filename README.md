@@ -31,6 +31,8 @@ tfmodlock verify [-data-dir DIR] [ROOT]
 `ROOT` defaults to `.`. The data directory is `-data-dir`, else `TF_DATA_DIR`,
 else `.terraform`; relative paths start at `ROOT`.
 
+If you remove the last module call, delete `tfmodlock.json`.
+
 After upgrading a module, run `lock` again. If the content changed while the
 source and version did not, `lock` refuses unless you pass `-accept-changed`.
 
@@ -72,8 +74,9 @@ package that differ.
   differences, and `init` keeps removed module calls in it, so `lock` would
   keep them too.
 - Do not call one module both by its registry address and by the Git URL that
-  the registry resolves to. `init` downloads it once and puts the hidden files
-  under only one of the two, at random, so `verify` fails intermittently.
+  the registry resolves to, even from inside another module. `init` downloads
+  it once and puts the hidden files under only one of the two, at random, so
+  `verify` fails intermittently.
 
 ## Prior art
 

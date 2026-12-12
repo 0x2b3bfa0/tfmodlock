@@ -76,6 +76,10 @@ func TestBeforeInit(t *testing.T) {
 			t.Errorf("no hint:\n%s", out)
 		}
 	}
+	// A configuration without module calls has no manifest either.
+	if out := expect(t, 1, "lock", root); !strings.Contains(out, "delete "+lock) {
+		t.Errorf("no way out:\n%s", out)
+	}
 	if readFile(t, lock) != before {
 		t.Error("lock file changed")
 	}
