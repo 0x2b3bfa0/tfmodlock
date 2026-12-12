@@ -14,32 +14,6 @@ const (
 	custom = "registry.example.com/a/b/c"
 )
 
-func TestObserveCopies(t *testing.T) {
-	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{
-		"bare/f": "x", "full/f": "x", "full/.h": "y",
-		"other/f": "z", "otherhidden/f": "x", "otherhidden/.h": "z",
-	})
-	observeDirs := func(names ...string) ([]observed, error) {
-		p := pkg{source: "s", version: "1"}
-		for _, name := range names {
-			p.dirs = append(p.dirs, filepath.Join(dir, name))
-		}
-		return observe([]pkg{p})
-	}
-	got, err := observeDirs("bare", "full")
-	check(t, err)
-	want := []observed{{"s", "1", h1("f", "x"), h1(".h", "y")}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
-	for _, names := range [][]string{{"bare", "other"}, {"full", "otherhidden"}} {
-		if _, err := observeDirs(names...); err == nil {
-			t.Errorf("%v: no error", names)
-		}
-	}
-}
-
 func TestReadRejects(t *testing.T) {
 	good := `{"version": 1, "packages": [{"sources": ["s"], "visible": "h1:a"}]}`
 	read := func(content string) error {
@@ -129,25 +103,25 @@ func lockOf(entries ...entry) lockFile {
 
 func TestVerify(t *testing.T) {
 	lock := lockOf(locked("1", "v", "h", tofu, tf))
-	ok := observed{tf, "1", "v", "h"}
+	ok := observed{identity{tf, "1"}, hashes{"v", "h"}}
 	if got := verify(lock, []observed{ok}); got != nil {
 		t.Errorf("pass: %v", got)
 	}
 	// Each case: what is installed, and a word every problem list must contain.
 	for name, obs := range map[string][]observed{
 		"removed":            {},
-		"added":              {ok, {"other", "", "v", ""}},
-		"visible changed":    {{tf, "1", "w", "h"}},
-		"hidden disappeared": {{tf, "1", "v", ""}},
-		"hidden changed":     {{tf, "1", "v", "i"}},
-		"version changed":    {{tf, "2", "v", "h"}},
-		"address not listed": {{custom, "1", "v", "h"}},
+		"added":              {ok, {identity{source: "other"}, hashes{"v", ""}}},
+		"visible changed":    {{identity{tf, "1"}, hashes{"w", "h"}}},
+		"hidden disappeared": {{identity{tf, "1"}, hashes{"v", ""}}},
+		"hidden changed":     {{identity{tf, "1"}, hashes{"v", "i"}}},
+		"version changed":    {{identity{tf, "2"}, hashes{"v", "h"}}},
+		"address not listed": {{identity{custom, "1"}, hashes{"v", "h"}}},
 	} {
 		if got := verify(lock, obs); len(got) == 0 {
 			t.Errorf("%s: passed", name)
 		}
 	}
-	if got := verify(lockOf(locked("", "v", "", "s")), []observed{{"s", "", "v", "h"}}); len(got) != 1 {
+	if got := verify(lockOf(locked("", "v", "", "s")), []observed{{identity{source: "s"}, hashes{"v", "h"}}}); len(got) != 1 {
 		t.Errorf("hidden appeared: %v", got)
 	}
 	if got := verify(lock, nil); len(got) != 1 || !strings.Contains(got[0], "fresh data directory") {
@@ -168,17 +142,17 @@ func TestUpdate(t *testing.T) {
 		refused bool // without -accept-changed
 		want    lockFile
 	}{
-		{"unchanged keeps both hosts", old, []observed{{tf, "1", "v", "h"}}, false, old},
-		{"visible changed", old, []observed{{tf, "1", "w", "h"}}, true, lockOf(locked("1", "w", "h", tf))},
-		{"hidden vanished", old, []observed{{tf, "1", "v", ""}}, true, lockOf(locked("1", "v", "", tf))},
-		{"hidden appeared", lockOf(locked("1", "v", "", tf)), []observed{{tf, "1", "v", "h"}}, true, lockOf(locked("1", "v", "h", tf))},
-		{"other host added", lockOf(locked("1", "v", "h", tf)), []observed{{tofu, "1", "v", "h"}}, false, lockOf(locked("1", "v", "h", tofu, tf))},
-		{"other host differs", lockOf(locked("1", "v", "h", tf)), []observed{{tofu, "1", "w", "h"}}, true, lockOf(locked("1", "w", "h", tofu))},
-		{"new version", old, []observed{{tf, "2", "w", ""}}, false, lockOf(locked("2", "w", "", tf))},
-		{"custom host never merged", lockOf(locked("1", "v", "h", tf)), []observed{{custom, "1", "v", "h"}, {tf, "1", "v", "h"}}, false,
+		{"unchanged keeps both hosts", old, []observed{{identity{tf, "1"}, hashes{"v", "h"}}}, false, old},
+		{"visible changed", old, []observed{{identity{tf, "1"}, hashes{"w", "h"}}}, true, lockOf(locked("1", "w", "h", tf))},
+		{"hidden vanished", old, []observed{{identity{tf, "1"}, hashes{"v", ""}}}, true, lockOf(locked("1", "v", "", tf))},
+		{"hidden appeared", lockOf(locked("1", "v", "", tf)), []observed{{identity{tf, "1"}, hashes{"v", "h"}}}, true, lockOf(locked("1", "v", "h", tf))},
+		{"other host added", lockOf(locked("1", "v", "h", tf)), []observed{{identity{tofu, "1"}, hashes{"v", "h"}}}, false, lockOf(locked("1", "v", "h", tofu, tf))},
+		{"other host differs", lockOf(locked("1", "v", "h", tf)), []observed{{identity{tofu, "1"}, hashes{"w", "h"}}}, true, lockOf(locked("1", "w", "h", tofu))},
+		{"new version", old, []observed{{identity{tf, "2"}, hashes{"w", ""}}}, false, lockOf(locked("2", "w", "", tf))},
+		{"custom host never merged", lockOf(locked("1", "v", "h", tf)), []observed{{identity{custom, "1"}, hashes{"v", "h"}}, {identity{tf, "1"}, hashes{"v", "h"}}}, false,
 			lockOf(locked("1", "v", "h", custom), locked("1", "v", "h", tf))},
-		{"both hosts installed", lockOf(), []observed{{tofu, "1", "v", "h"}, {tf, "1", "v", "h"}}, false, old},
-		{"hosts now differ", old, []observed{{tofu, "1", "v", "h"}, {tf, "1", "w", "h"}}, true,
+		{"both hosts installed", lockOf(), []observed{{identity{tofu, "1"}, hashes{"v", "h"}}, {identity{tf, "1"}, hashes{"v", "h"}}}, false, old},
+		{"hosts now differ", old, []observed{{identity{tofu, "1"}, hashes{"v", "h"}}, {identity{tf, "1"}, hashes{"w", "h"}}}, true,
 			lockOf(locked("1", "v", "h", tofu), locked("1", "w", "h", tf))},
 		{"removed", old, nil, false, lockOf()},
 	} {

@@ -2,11 +2,12 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,7 @@ const source = "git::https://h/r.git?ref=v1"
 func fixture(t *testing.T) string {
 	t.Helper()
 	t.Setenv("TF_DATA_DIR", "")
-	return writeRoot(t, []rec{{"a", source, "", mods + "a"}}, map[string]string{mods + "a/main.tf": "x"})
+	return writeRoot(t, []call{{"a", source, "", mods + "a"}}, map[string]string{mods + "a/main.tf": "x"})
 }
 
 // cli runs a command line and returns the exit code and everything printed.
@@ -100,14 +101,14 @@ func TestDataDir(t *testing.T) {
 	// Two more data directories with different content. The manifest of one
 	// has relative Dirs and of the other absolute ones, as init writes them.
 	for name, dir := range map[string]string{"env": "env", "flag": filepath.Join(root, "flag")} {
-		data, err := json.Marshal(map[string]any{"Modules": []rec{{"a", source, "", dir + "/modules/a"}}})
+		data, err := json.Marshal(map[string]any{"Modules": []call{{"a", source, "", dir + "/modules/a"}}})
 		check(t, err)
 		writeTree(t, root, map[string]string{name + "/modules/modules.json": string(data), name + "/modules/a/main.tf": name})
 	}
 	t.Chdir(t.TempDir())
 	lockWith := func(content string, args ...string) string {
 		t.Helper()
-		expect(t, 0, append(append([]string{"lock", "-accept-changed"}, args...), root)...)
+		expect(t, 0, slices.Concat([]string{"lock", "-accept-changed"}, args, []string{root})...)
 		got := readFile(t, filepath.Join(root, "tfmodlock.json"))
 		if !strings.Contains(got, h1("main.tf", content)) {
 			t.Errorf("%v: did not hash %q", args, content)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -12,18 +13,24 @@ import (
 	"golang.org/x/mod/sumdb/dirhash"
 )
 
-// result holds the two hashes of a package; hidden is "" if nothing is hidden.
-type result struct{ visible, hidden string }
+// hashes are the two hashes of a package; hidden is "" if nothing is hidden.
+type hashes struct{ visible, hidden string }
+
+// observed is a package as it is installed.
+type observed struct {
+	identity
+	hashes
+}
 
 // Marks a symlink in the list of names; no real file name contains NUL.
 const symlink = "\x00symlink"
 
 // hashTree hashes the files and symlinks under root, keeping those with a
 // dot-prefixed path component apart and skipping anything in or named .git.
-func hashTree(root string) (result, error) {
+func hashTree(root string) (hashes, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return result{}, err
+		return hashes{}, err
 	}
 	var paths, visible, hidden []string
 	targets := map[string]string{}
@@ -66,10 +73,10 @@ func hashTree(root string) (result, error) {
 		return nil
 	})
 	if err != nil {
-		return result{}, err
+		return hashes{}, err
 	}
 	if err := checkCase(paths); err != nil {
-		return result{}, fmt.Errorf("%s: %w", root, err)
+		return hashes{}, fmt.Errorf("%s: %w", root, err)
 	}
 
 	open := func(entry string) (io.ReadCloser, error) {
@@ -78,14 +85,37 @@ func hashTree(root string) (result, error) {
 		}
 		return os.Open(filepath.Join(root, entry))
 	}
-	var r result
-	if r.visible, err = dirhash.Hash1(visible, open); err != nil {
-		return result{}, err
+	var h hashes
+	if h.visible, err = dirhash.Hash1(visible, open); err != nil {
+		return hashes{}, err
 	}
 	if len(hidden) > 0 {
-		r.hidden, err = dirhash.Hash1(hidden, open)
+		h.hidden, err = dirhash.Hash1(hidden, open)
 	}
-	return r, err
+	return h, err
+}
+
+// observe hashes every copy of every package and checks that they agree.
+// A copy made by init from another one has no hidden files at all.
+func observe(pkgs []pkg) ([]observed, error) {
+	var all []observed
+	for _, p := range pkgs {
+		o := observed{identity: p.identity}
+		for _, dir := range p.dirs {
+			h, err := hashTree(dir)
+			if err != nil {
+				return nil, err
+			}
+			visibleDiffers := o.visible != "" && h.visible != o.visible
+			hiddenDiffers := o.hidden != "" && h.hidden != "" && h.hidden != o.hidden
+			if visibleDiffers || hiddenDiffers {
+				return nil, fmt.Errorf("%s: copies differ: %s", p.source, strings.Join(p.dirs, ", "))
+			}
+			o.visible, o.hidden = h.visible, cmp.Or(o.hidden, h.hidden)
+		}
+		all = append(all, o)
+	}
+	return all, nil
 }
 
 // checkLink returns the target of a symlink, which must stay inside root.

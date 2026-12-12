@@ -24,100 +24,123 @@ const (
 	exitError  // usage or runtime error
 )
 
+type options struct {
+	command, root, dataDir string
+	keepGit, acceptChanged bool
+}
+
+// badLock is a lock file that exists but cannot be used.
+type badLock struct{ error }
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	opts, ok := parse(args, stderr)
+	if !ok {
+		return exitError
+	}
+	summary, err := execute(opts)
+	if err != nil {
+		// One line per problem, each with the prefix.
+		fmt.Fprintln(stderr, "tfmodlock:", strings.ReplaceAll(err.Error(), "\n", "\ntfmodlock: "))
+		return exitCode(err)
+	}
+	fmt.Fprintln(stdout, "tfmodlock:", summary)
+	return exitOK
+}
+
+// parse reads the command line, explaining on stderr what is wrong with it.
+func parse(args []string, stderr io.Writer) (options, bool) {
+	var o options
 	if len(args) == 0 || args[0] != "lock" && args[0] != "verify" {
 		fmt.Fprintln(stderr, usage)
-		return exitError
+		return o, false
 	}
-	command := args[0]
-	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	o.command = args[0]
+	flags := flag.NewFlagSet(o.command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
-	dataDir := flags.String("data-dir", "", "")
-	keepGit := flags.Bool("keep-git", false, "")
-	var acceptChanged bool
-	if command == "lock" {
-		flags.BoolVar(&acceptChanged, "accept-changed", false, "")
+	flags.StringVar(&o.dataDir, "data-dir", "", "")
+	flags.BoolVar(&o.keepGit, "keep-git", false, "")
+	if o.command == "lock" {
+		flags.BoolVar(&o.acceptChanged, "accept-changed", false, "")
 	}
 	if flags.Parse(args[1:]) != nil {
-		return exitError
+		return o, false
 	}
 	if flags.NArg() > 1 {
 		fmt.Fprintln(stderr, usage)
-		return exitError
+		return o, false
 	}
-	root := cmp.Or(flags.Arg(0), ".")
-	data := cmp.Or(*dataDir, os.Getenv("TF_DATA_DIR"), ".terraform")
-	if !filepath.IsAbs(data) {
-		data = filepath.Join(root, data)
+	o.root = cmp.Or(flags.Arg(0), ".")
+	o.dataDir = cmp.Or(o.dataDir, os.Getenv("TF_DATA_DIR"), ".terraform")
+	if !filepath.IsAbs(o.dataDir) {
+		o.dataDir = filepath.Join(o.root, o.dataDir)
 	}
-	lockPath := filepath.Join(root, "tfmodlock.json")
+	return o, true
+}
 
-	// fail reports an error: the file system failing is not a failed
-	// verification, everything wrong with what init left behind is.
-	fail := func(err error) int {
-		fmt.Fprintln(stderr, "tfmodlock:", err)
-		if errors.As(err, new(*fs.PathError)) {
-			return exitError
-		}
-		return exitFailed
-	}
-	refuse := func(problems []string, hint string) int {
-		fmt.Fprintln(stderr, "tfmodlock: "+strings.Join(problems, "\ntfmodlock: ")+hint)
-		return exitFailed
-	}
-
+// execute runs a command and returns what to report on success.
+func execute(o options) (string, error) {
+	lockPath := filepath.Join(o.root, "tfmodlock.json")
 	old, err := readLock(lockPath)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) && command == "lock":
+	case errors.Is(err, fs.ErrNotExist) && o.command == "lock":
 	case errors.Is(err, fs.ErrNotExist):
-		return refuse([]string{"no " + lockPath + ": run tfmodlock lock first"}, "")
+		return "", fmt.Errorf("no %s: run tfmodlock lock first", lockPath)
 	case err != nil:
-		fmt.Fprintln(stderr, "tfmodlock:", err)
-		return exitError
+		return "", badLock{err}
 	}
 
-	pkgs, err := loadPackages(root, data)
+	pkgs, err := loadPackages(o.root, o.dataDir)
 	// Without a manifest nothing is installed, which is only fine if nothing
 	// is locked either.
-	if errors.Is(err, errNoManifest) {
-		if len(old.Packages) > 0 {
-			// A configuration without module calls has no manifest either.
-			return refuse([]string{err.Error()}, "\ntfmodlock: if no module is called any more, delete "+lockPath)
-		}
-	} else if err != nil {
-		return fail(err)
+	switch {
+	case errors.Is(err, errNoManifest) && len(old.Packages) > 0:
+		// A configuration without module calls has no manifest either.
+		return "", problems{err.Error(), "if no module is called any more, delete " + lockPath}
+	case err != nil && !errors.Is(err, errNoManifest):
+		return "", err
 	}
 	// .git cannot be hashed, as it differs between downloads, and so module
 	// code must not get to read it.
-	if !*keepGit {
+	if !o.keepGit {
 		if err := removeGit(pkgs); err != nil {
-			return fail(err)
+			return "", err
 		}
 	}
 	obs, err := observe(pkgs)
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
 
-	if command == "verify" {
-		if problems := verify(old, obs); problems != nil {
-			return refuse(problems, "")
+	if o.command == "verify" {
+		if found := verify(old, obs); found != nil {
+			return "", found
 		}
-		fmt.Fprintf(stdout, "tfmodlock: %d packages verified\n", len(obs))
-		return exitOK
+		return fmt.Sprintf("%d packages verified", len(obs)), nil
 	}
-	f, problems := update(old, obs, acceptChanged)
-	if problems != nil {
-		return refuse(problems, "\ntfmodlock: lock not written; if the change is expected, use -accept-changed")
+	f, refused := update(old, obs, o.acceptChanged)
+	if refused != nil {
+		return "", append(refused, "lock not written; if the change is expected, use -accept-changed")
 	}
 	if err := writeLock(lockPath, f); err != nil {
-		return fail(err)
+		return "", err
 	}
-	fmt.Fprintf(stdout, "tfmodlock: %d packages locked in %s\n", len(f.Packages), lockPath)
-	return exitOK
+	return fmt.Sprintf("%d packages locked in %s", len(f.Packages), lockPath), nil
+}
+
+// exitCode tells a failed verification apart from a failure to verify: the
+// file system or the lock file being broken is the latter, everything wrong
+// with what init left behind is the former.
+func exitCode(err error) int {
+	if _, ok := errors.AsType[badLock](err); ok {
+		return exitError
+	}
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return exitError
+	}
+	return exitFailed
 }

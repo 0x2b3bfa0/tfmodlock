@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -34,7 +36,7 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-func hashOf(t *testing.T, files map[string]string) result {
+func hashOf(t *testing.T, files map[string]string) hashes {
 	t.Helper()
 	dir := t.TempDir()
 	writeTree(t, dir, files)
@@ -45,17 +47,17 @@ func hashOf(t *testing.T, files map[string]string) result {
 
 // h1 computes by hand the hash of name/content pairs given in name order.
 func h1(pairs ...string) string {
-	var summary string
-	for i := 0; i < len(pairs); i += 2 {
-		summary += fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(pairs[i+1])), pairs[i])
+	var summary strings.Builder
+	for pair := range slices.Chunk(pairs, 2) {
+		fmt.Fprintf(&summary, "%x  %s\n", sha256.Sum256([]byte(pair[1])), pair[0])
 	}
-	sum := sha256.Sum256([]byte(summary))
+	sum := sha256.Sum256([]byte(summary.String()))
 	return "h1:" + base64.StdEncoding.EncodeToString(sum[:])
 }
 
 func TestKnownVector(t *testing.T) {
 	got := hashOf(t, map[string]string{"a": "x\n"})
-	if want := (result{visible: h1("a", "x\n")}); got != want {
+	if want := (hashes{visible: h1("a", "x\n")}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
@@ -174,15 +176,41 @@ func TestSymlinkDir(t *testing.T) {
 }
 
 func TestSymlinkRoot(t *testing.T) {
-	real := t.TempDir()
-	writeTree(t, real, map[string]string{"a": "x", "l": "-> " + filepath.Join(real, "a")})
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"a": "x", "l": "-> " + filepath.Join(dir, "a")})
 	link := filepath.Join(t.TempDir(), "root")
-	check(t, os.Symlink(real, link))
+	check(t, os.Symlink(dir, link))
 	got, err := hashTree(link)
 	check(t, err)
-	want, err := hashTree(real)
+	want, err := hashTree(dir)
 	check(t, err)
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestObserveCopies(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"bare/f": "x", "full/f": "x", "full/.h": "y",
+		"other/f": "z", "otherhidden/f": "x", "otherhidden/.h": "z",
+	})
+	observeDirs := func(names ...string) ([]observed, error) {
+		p := pkg{identity: identity{"s", "1"}}
+		for _, name := range names {
+			p.dirs = append(p.dirs, filepath.Join(dir, name))
+		}
+		return observe([]pkg{p})
+	}
+	got, err := observeDirs("bare", "full")
+	check(t, err)
+	want := []observed{{identity{"s", "1"}, hashes{h1("f", "x"), h1(".h", "y")}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	for _, names := range [][]string{{"bare", "other"}, {"full", "otherhidden"}} {
+		if _, err := observeDirs(names...); err == nil {
+			t.Errorf("%v: no error", names)
+		}
 	}
 }

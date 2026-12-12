@@ -1,8 +1,9 @@
 package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -22,20 +23,15 @@ func TestStripSubdir(t *testing.T) {
 	}
 }
 
-// rec is a module call as recorded in modules.json.
-type rec struct{ Key, Source, Version, Dir string }
-
 // writeRoot makes a root with the given manifest records and extra files.
 // Relative Dirs are relative to the root, as init writes them.
-func writeRoot(t *testing.T, records []rec, files map[string]string) string {
+func writeRoot(t *testing.T, records []call, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	data, err := json.Marshal(map[string]any{"Modules": append([]rec{{Dir: "."}}, records...)})
+	data, err := json.Marshal(map[string]any{"Modules": append([]call{{Dir: "."}}, records...)})
 	check(t, err)
 	all := map[string]string{".terraform/modules/modules.json": string(data)}
-	for name, content := range files {
-		all[name] = content
-	}
+	maps.Copy(all, files)
 	writeTree(t, root, all)
 	return root
 }
@@ -47,7 +43,7 @@ func load(root string) ([]pkg, error) {
 const mods = ".terraform/modules/"
 
 func TestGroupsCalls(t *testing.T) {
-	root := writeRoot(t, []rec{
+	root := writeRoot(t, []call{
 		{"b", "r.io/a/b/c//sub", "1.0.0", mods + "b/sub"},
 		{"a", "r.io/a/b/c", "1.0.0", mods + "a"},
 		{"c", "r.io/a/b/c", "2.0.0", mods + "c"},
@@ -55,8 +51,8 @@ func TestGroupsCalls(t *testing.T) {
 	got, err := load(root)
 	check(t, err)
 	want := []pkg{
-		{"r.io/a/b/c", "1.0.0", []string{filepath.Join(root, mods, "a"), filepath.Join(root, mods, "b")}},
-		{"r.io/a/b/c", "2.0.0", []string{filepath.Join(root, mods, "c")}},
+		{identity{"r.io/a/b/c", "1.0.0"}, []string{filepath.Join(root, mods, "a"), filepath.Join(root, mods, "b")}},
+		{identity{"r.io/a/b/c", "2.0.0"}, []string{filepath.Join(root, mods, "c")}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
@@ -64,7 +60,7 @@ func TestGroupsCalls(t *testing.T) {
 }
 
 func TestNestedAndLocal(t *testing.T) {
-	root := writeRoot(t, []rec{
+	root := writeRoot(t, []call{
 		{"a", "git::x", "", mods + "a"},
 		{"a.child", "./child", "", mods + "a/child"},
 		{"local", "./local", "", "local"},
@@ -79,20 +75,20 @@ func TestNestedAndLocal(t *testing.T) {
 }
 
 func TestRejects(t *testing.T) {
-	a := rec{"a", "git::x", "", mods + "a"}
+	a := call{"a", "git::x", "", mods + "a"}
 	files := map[string]string{mods + "a/f": ""}
 	with := func(name, content string) map[string]string {
 		return map[string]string{mods + "a/f": "", name: content}
 	}
 	for name, root := range map[string]string{
-		"stray file":           writeRoot(t, []rec{a}, with(mods+"stray", "")),
-		"unreferenced dir":     writeRoot(t, []rec{a}, with(mods+"old/f", "")),
-		"remote outside":       writeRoot(t, []rec{a, {"b", "git::y", "", "elsewhere"}}, with("elsewhere/f", "")),
-		"no record for dir":    writeRoot(t, []rec{{"a.child", "./child", "", mods + "a/child"}}, map[string]string{mods + "a/child/f": ""}),
-		"local record for dir": writeRoot(t, []rec{{"a", "./x", "", mods + "a"}}, files),
-		"another key's dir":    writeRoot(t, []rec{a, {"b", "git::y", "", mods + "a"}}, files),
-		"missing dir":          writeRoot(t, []rec{a}, nil),
-		"file as dir":          writeRoot(t, []rec{a}, map[string]string{mods + "a": ""}),
+		"stray file":           writeRoot(t, []call{a}, with(mods+"stray", "")),
+		"unreferenced dir":     writeRoot(t, []call{a}, with(mods+"old/f", "")),
+		"remote outside":       writeRoot(t, []call{a, {"b", "git::y", "", "elsewhere"}}, with("elsewhere/f", "")),
+		"no record for dir":    writeRoot(t, []call{{"a.child", "./child", "", mods + "a/child"}}, map[string]string{mods + "a/child/f": ""}),
+		"local record for dir": writeRoot(t, []call{{"a", "./x", "", mods + "a"}}, files),
+		"another key's dir":    writeRoot(t, []call{a, {"b", "git::y", "", mods + "a"}}, files),
+		"missing dir":          writeRoot(t, []call{a}, nil),
+		"file as dir":          writeRoot(t, []call{a}, map[string]string{mods + "a": ""}),
 		"invalid JSON":         writeRoot(t, nil, map[string]string{mods + "modules.json": "{"}),
 	} {
 		if got, err := load(root); err == nil || errors.Is(err, errNoManifest) {

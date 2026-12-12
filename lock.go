@@ -1,10 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/json"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"slices"
@@ -18,13 +17,17 @@ type entry struct {
 	Hidden  string   `json:"hidden,omitempty"`
 }
 
+func (e entry) hashes() hashes { return hashes{e.Visible, e.Hidden} }
+
 type lockFile struct {
 	Version  int     `json:"version"`
 	Packages []entry `json:"packages"`
 }
 
-// observed is a package as it is installed.
-type observed struct{ source, version, visible, hidden string }
+// problems are the reasons for a refusal, one per line.
+type problems []string
+
+func (p problems) Error() string { return strings.Join(p, "\n") }
 
 func readLock(path string) (lockFile, error) {
 	var f lockFile
@@ -32,158 +35,130 @@ func readLock(path string) (lockFile, error) {
 	if err != nil {
 		return f, err
 	}
-	// json/v2, unlike v1, rejects repeated and differently cased member names,
-	// which a hand-resolved merge conflict could leave behind, and trailing data.
-	if err := jsonv2.Unmarshal(data, &f, jsonv2.RejectUnknownMembers(true)); err != nil {
+	// Repeated and differently cased member names, which a hand-resolved merge
+	// conflict could leave behind, are errors by default, as is trailing data.
+	if err := json.Unmarshal(data, &f, json.RejectUnknownMembers(true)); err != nil {
 		return f, fmt.Errorf("%s: %w", path, err)
 	}
 	if f.Version != 1 {
 		return f, fmt.Errorf("%s: unsupported version %d", path, f.Version)
 	}
-	seen := map[[2]string]bool{}
+	seen := map[identity]bool{}
 	for _, e := range f.Packages {
 		if len(e.Sources) == 0 || !strings.HasPrefix(e.Visible, "h1:") ||
 			e.Hidden != "" && !strings.HasPrefix(e.Hidden, "h1:") {
 			return f, fmt.Errorf("%s: entry %v needs sources and h1: hashes", path, e.Sources)
 		}
 		for _, source := range e.Sources {
-			key := [2]string{source, e.Version}
-			if seen[key] {
+			id := identity{source, e.Version}
+			if seen[id] {
 				return f, fmt.Errorf("%s: duplicate entry for %s %s", path, source, e.Version)
 			}
-			seen[key] = true
+			seen[id] = true
 		}
 	}
 	return f, nil
 }
 
 func writeLock(path string, f lockFile) error {
-	f.Packages = append([]entry{}, f.Packages...) // never "null"
 	for _, e := range f.Packages {
 		slices.Sort(e.Sources)
 	}
 	slices.SortFunc(f.Packages, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(a.Sources[0], b.Sources[0]), cmp.Compare(a.Version, b.Version))
 	})
-	var data bytes.Buffer
-	enc := json.NewEncoder(&data)
-	enc.SetEscapeHTML(false) // keep "&" in sources readable
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(f); err != nil {
+	data, err := json.Marshal(f, jsontext.WithIndent("  "))
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data.Bytes(), 0o644)
+	return os.WriteFile(path, append(data, '\n'), 0o644)
 }
 
-// observe hashes every copy of every package and checks that they agree.
-// A copy made by init from another one has no hidden files at all.
-func observe(pkgs []pkg) ([]observed, error) {
-	var all []observed
-	for _, p := range pkgs {
-		o := observed{source: p.source, version: p.version}
-		for _, dir := range p.dirs {
-			r, err := hashTree(dir)
-			if err != nil {
-				return nil, err
-			}
-			if o.visible != "" && r.visible != o.visible || o.hidden != "" && r.hidden != "" && r.hidden != o.hidden {
-				return nil, fmt.Errorf("%s: copies differ: %s", p.source, strings.Join(p.dirs, ", "))
-			}
-			o.visible, o.hidden = r.visible, cmp.Or(o.hidden, r.hidden)
+// find returns the index of the entry locking the first of ids that has one,
+// or -1.
+func (f lockFile) find(ids ...identity) int {
+	for _, id := range ids {
+		i := slices.IndexFunc(f.Packages, func(e entry) bool {
+			return e.Version == id.version && slices.Contains(e.Sources, id.source)
+		})
+		if i >= 0 {
+			return i
 		}
-		all = append(all, o)
 	}
-	return all, nil
+	return -1
 }
 
-// find returns the index of the entry locking source at version, or -1.
-func find(entries []entry, source, version string) int {
-	return slices.IndexFunc(entries, func(e entry) bool {
-		return e.Version == version && slices.Contains(e.Sources, source)
-	})
-}
-
-func installed(obs []observed, source, version string) bool {
-	return slices.ContainsFunc(obs, func(o observed) bool { return o.source == source && o.version == version })
+func installed(obs []observed, id identity) bool {
+	return slices.ContainsFunc(obs, func(o observed) bool { return o.identity == id })
 }
 
 // verify lists the differences between the lock and what is installed.
-func verify(f lockFile, obs []observed) []string {
-	var problems []string
-	report := func(what, source, version string) {
-		problems = append(problems, strings.TrimSpace(what+": "+source+" "+version))
+func verify(f lockFile, obs []observed) problems {
+	var found problems
+	report := func(what string, id identity) {
+		found = append(found, what+": "+id.String())
 	}
 	for _, o := range obs {
-		switch i := find(f.Packages, o.source, o.version); {
+		switch i := f.find(o.identity); {
 		case i < 0:
-			report("not in the lock", o.source, o.version)
+			report("not in the lock", o.identity)
 		case f.Packages[i].Visible != o.visible:
-			report("files changed", o.source, o.version)
+			report("files changed", o.identity)
 		case f.Packages[i].Hidden != o.hidden:
-			report("hidden files changed", o.source, o.version)
+			report("hidden files changed", o.identity)
 		}
 	}
 	for _, e := range f.Packages {
-		if !slices.ContainsFunc(e.Sources, func(s string) bool { return installed(obs, s, e.Version) }) {
+		if !slices.ContainsFunc(e.Sources, func(s string) bool { return installed(obs, identity{s, e.Version}) }) {
 			// init keeps removed calls in a reused data directory.
 			report("locked but not installed (if removed, run init on a fresh data directory, then lock)",
-				strings.Join(e.Sources, ", "), e.Version)
+				identity{strings.Join(e.Sources, ", "), e.Version})
 		}
 	}
-	return problems
+	return found
 }
 
-// alternate returns the address of a module on the other tool's default
-// registry, or "" if source is on neither.
-func alternate(source string) string {
+// alternate returns the module's address on the other tool's default registry,
+// or no source if it is on neither.
+func (id identity) alternate() identity {
 	const tf, tofu = "registry.terraform.io/", "registry.opentofu.org/"
-	if rest, ok := strings.CutPrefix(source, tf); ok {
-		return tofu + rest
+	if rest, ok := strings.CutPrefix(id.source, tf); ok {
+		return identity{tofu + rest, id.version}
 	}
-	if rest, ok := strings.CutPrefix(source, tofu); ok {
-		return tf + rest
+	if rest, ok := strings.CutPrefix(id.source, tofu); ok {
+		return identity{tf + rest, id.version}
 	}
-	return ""
+	return identity{version: id.version}
 }
 
 // update returns the lock for what is installed, and the changes it refuses
 // to make unless acceptChanged.
-func update(old lockFile, obs []observed, acceptChanged bool) (lockFile, []string) {
+func update(old lockFile, obs []observed, acceptChanged bool) (lockFile, problems) {
 	f := lockFile{Version: 1, Packages: []entry{}}
-	var problems []string
+	var refused problems
 	for _, o := range obs {
+		other := o.alternate()
 		sources := []string{o.source}
-		i := find(old.Packages, o.source, o.version)
-		if i < 0 {
-			i = find(old.Packages, alternate(o.source), o.version)
-		}
-		if i >= 0 {
+		if i := old.find(o.identity, other); i >= 0 {
 			switch e := old.Packages[i]; {
-			case e.Visible == o.visible && e.Hidden == o.hidden:
+			case e.hashes() == o.hashes:
 				// Keep the other registry's address, unless it is installed
 				// too and so speaks for itself.
-				a := alternate(o.source)
-				if slices.Contains(e.Sources, a) && !installed(obs, a, o.version) {
-					sources = append(sources, a)
+				if slices.Contains(e.Sources, other.source) && !installed(obs, other) {
+					sources = append(sources, other.source)
 				}
 			case !acceptChanged:
-				problems = append(problems, fmt.Sprintf("content differs from the lock: %s %s", o.source, o.version))
+				refused = append(refused, "content differs from the lock: "+o.String())
 			}
 		}
 
 		// Two installed addresses with the same content share one entry.
-		j := find(f.Packages, o.source, o.version)
-		if j < 0 {
-			j = find(f.Packages, alternate(o.source), o.version)
+		if i := f.find(o.identity, other); i >= 0 && f.Packages[i].hashes() == o.hashes {
+			sources = append(sources, f.Packages[i].Sources...)
+			f.Packages = slices.Delete(f.Packages, i, i+1)
 		}
-		if j >= 0 && f.Packages[j].Visible == o.visible && f.Packages[j].Hidden == o.hidden {
-			all := append(f.Packages[j].Sources, sources...)
-			slices.Sort(all)
-			f.Packages[j].Sources = slices.Compact(all)
-		} else {
-			slices.Sort(sources)
-			f.Packages = append(f.Packages, entry{sources, o.version, o.visible, o.hidden})
-		}
+		slices.Sort(sources)
+		f.Packages = append(f.Packages, entry{slices.Compact(sources), o.version, o.visible, o.hidden})
 	}
-	return f, problems
+	return f, refused
 }
