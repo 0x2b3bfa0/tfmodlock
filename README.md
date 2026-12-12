@@ -16,7 +16,7 @@ download anything or update versions.
 ## Usage
 
 ```sh
-GOPRIVATE=github.com/0x2b3bfa0/* go install github.com/0x2b3bfa0/tfmodlock@latest
+go install github.com/0x2b3bfa0/tfmodlock@latest
 
 terraform init          # or: tofu init
 tfmodlock lock          # writes tfmodlock.json; commit it
