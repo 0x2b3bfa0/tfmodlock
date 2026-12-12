@@ -137,11 +137,11 @@ a local source that `init` links to, rather than copies, keeps your `.git`.
 
 ```sh
 go test ./...                              # unit tests
-go test -tags integration ./...            # needs terraform, tofu and network
+go test -tags integration ./...            # adds end-to-end tests
 ```
 
-The integration tests check the `init` behavior described above, so run them
-when upgrading Terraform (tested: 1.15.3) or OpenTofu (tested: 1.11.1).
+The end-to-end tests, in `testdata`, need `terraform`, `tofu` and network. Run
+them when upgrading Terraform (tested: 1.15.3) or OpenTofu (tested: 1.11.1).
 
 ## Prior art
 
