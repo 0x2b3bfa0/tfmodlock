@@ -111,6 +111,8 @@ The deletion never follows symlinks, so it stays inside the downloaded packages.
 
 ## Limitations
 
+- It guarantees that downloaded modules have not changed, not what they do,
+  including loading code or files from outside their package.
 - The first `lock` trusts what was downloaded.
 - Permissions are ignored: a change to an executable bit goes unnoticed.
 - There is no public checksum log as in Go, and `init` produces the files under
