@@ -1,0 +1,125 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/mod/sumdb/dirhash"
+)
+
+// result holds the two hashes of a package; hidden is "" if nothing is hidden.
+type result struct{ visible, hidden string }
+
+// Marks a symlink in the list of names; no real file name contains NUL.
+const symlink = "\x00symlink"
+
+// hashTree hashes the files and symlinks under root, keeping those with a
+// dot-prefixed path component apart and skipping anything in or named .git.
+func hashTree(root string) (result, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return result{}, err
+	}
+	var paths, visible, hidden []string
+	targets := map[string]string{}
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == root {
+			return err
+		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		name, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		name = filepath.ToSlash(name)
+		paths = append(paths, name)
+
+		entry := name
+		switch {
+		case d.IsDir():
+			return nil
+		case d.Type() == fs.ModeSymlink:
+			target, err := checkLink(root, path)
+			if err != nil {
+				return err
+			}
+			entry += symlink
+			targets[entry] = target
+		case !d.Type().IsRegular():
+			return fmt.Errorf("%s: not a file, directory or symlink", path)
+		}
+		if strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
+			hidden = append(hidden, entry)
+		} else {
+			visible = append(visible, entry)
+		}
+		return nil
+	})
+	if err != nil {
+		return result{}, err
+	}
+	if err := checkCase(paths); err != nil {
+		return result{}, fmt.Errorf("%s: %w", root, err)
+	}
+
+	open := func(entry string) (io.ReadCloser, error) {
+		if target, ok := targets[entry]; ok {
+			return io.NopCloser(strings.NewReader(target)), nil
+		}
+		return os.Open(filepath.Join(root, entry))
+	}
+	var r result
+	if r.visible, err = dirhash.Hash1(visible, open); err != nil {
+		return result{}, err
+	}
+	if len(hidden) > 0 {
+		r.hidden, err = dirhash.Hash1(hidden, open)
+	}
+	return r, err
+}
+
+// checkLink returns the target of a symlink, which must stay inside root.
+func checkLink(root, path string) (string, error) {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Dangling: all we can check is where the target points.
+		resolved, err = target, nil
+		if !filepath.IsAbs(target) {
+			resolved = filepath.Join(filepath.Dir(path), target)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(root, resolved); err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s: symlink points outside the package: %s", path, target)
+	}
+	return target, nil
+}
+
+// checkCase rejects paths that a case-insensitive volume cannot tell apart.
+func checkCase(paths []string) error {
+	seen := map[string]string{}
+	for _, path := range paths {
+		lower := strings.ToLower(path)
+		if other, ok := seen[lower]; ok {
+			return fmt.Errorf("%q and %q differ only in case", other, path)
+		}
+		seen[lower] = path
+	}
+	return nil
+}
