@@ -21,6 +21,33 @@ func TestStripSubdir(t *testing.T) {
 	}
 }
 
+func TestRedact(t *testing.T) {
+	for source, want := range map[string]string{
+		"git::https://user:token@h/r.git?ref=v1":        "git::https://h/r.git?ref=v1",
+		"git::https://token@h/r.git":                    "git::https://h/r.git",
+		"https://u:p@h":                                 "https://h",
+		"git::ssh://git@h/r.git?sshkey=c2VjcmV0&ref=v1": "git::ssh://h/r.git?ref=v1",
+		"s3::https://h/b/m.zip?aws_access_key_id=a&aws_access_key_secret=s&aws_access_token=t": "s3::https://h/b/m.zip",
+		"git::https://h/r.git?ref=a@b":  "git::https://h/r.git?ref=a@b",
+		"git@github.com:o/r.git?ref=v1": "git@github.com:o/r.git?ref=v1",
+		"registry.terraform.io/a/b/c":   "registry.terraform.io/a/b/c",
+	} {
+		if got := redact(source); got != want {
+			t.Errorf("redact(%q) = %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestRecordsNoCredentials(t *testing.T) {
+	root := writeRoot(t, []call{{"a", "git::https://u:secret@h/r.git//sub?ref=v1&sshkey=abc", "", mods + "a/sub"}},
+		map[string]string{mods + "a/sub/f": ""})
+	got, err := load(root)
+	check(t, err)
+	if len(got) != 1 || got[0].source != "git::https://h/r.git?ref=v1" {
+		t.Errorf("got %v", got)
+	}
+}
+
 func load(root string) ([]pkg, error) {
 	return loadPackages(root, filepath.Join(root, ".terraform"))
 }

@@ -62,6 +62,38 @@ func stripSubdir(source string) string {
 	return scheme + path
 }
 
+// secretParams are the query parameters that go-getter reads credentials from.
+var secretParams = []string{"sshkey", "aws_access_key_id", "aws_access_key_secret", "aws_access_token"}
+
+// redact removes credentials from a module source, so that the lock file
+// never records them: the user information of a URL, and secretParams.
+func redact(source string) string {
+	base, query, hasQuery := strings.Cut(source, "?")
+	if scheme, rest, ok := strings.Cut(base, "://"); ok {
+		authority, path, hasPath := strings.Cut(rest, "/")
+		if _, host, ok := strings.CutLast(authority, "@"); ok {
+			authority = host
+		}
+		base = scheme + "://" + authority
+		if hasPath {
+			base += "/" + path
+		}
+	}
+	if !hasQuery {
+		return base
+	}
+	var kept []string
+	for param := range strings.SplitSeq(query, "&") {
+		if key, _, _ := strings.Cut(param, "="); !slices.Contains(secretParams, key) {
+			kept = append(kept, param)
+		}
+	}
+	if len(kept) == 0 {
+		return base
+	}
+	return base + "?" + strings.Join(kept, "&")
+}
+
 // isLocal reports whether source is a path in the calling module's package.
 func isLocal(source string) bool {
 	return strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../")
@@ -140,7 +172,7 @@ func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 		if !inside || name != c.Key {
 			return nil, fmt.Errorf("module %s: expected in %s, found in %s", c.Key, filepath.Join(modules, c.Key), dir)
 		}
-		remote[c.Key] = identity{stripSubdir(c.Source), c.Version}
+		remote[c.Key] = identity{redact(stripSubdir(c.Source)), c.Version}
 	}
 
 	for _, entry := range entries {
