@@ -124,7 +124,10 @@ a local source that `init` links to, rather than copies, keeps your `.git`.
 - Permissions are ignored: a change to an executable bit goes unnoticed.
 - There is no public checksum log as in Go, and `init` produces the files under
   your own Git settings.
-- Git line-ending conversion (`core.autocrlf`) changes the hashes.
+- Git line-ending conversion (`core.autocrlf`) changes the hashes. Git for
+  Windows enables it by default, so to share a lock file with other systems set
+  `core.autocrlf` to `false` there, and `core.symlinks` to `true` if modules
+  contain symlinks.
 - Run after a fresh `init`. A reused data directory can report false
   differences, and `init` keeps removed module calls in it, so `lock` would
   keep them too.

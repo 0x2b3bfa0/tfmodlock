@@ -4,12 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -25,14 +25,19 @@ func check(t *testing.T, err error) {
 func writeTree(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	check(t, os.MkdirAll(dir, 0o755))
+	links := map[string]string{}
 	for name, content := range files {
 		path := filepath.Join(dir, name)
 		check(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		if target, ok := strings.CutPrefix(content, "-> "); ok {
-			check(t, os.Symlink(target, path))
+			links[path] = target
 		} else {
 			check(t, os.WriteFile(path, []byte(content), 0o644))
 		}
+	}
+	// Windows needs a link's target to exist to tell a directory link apart.
+	for _, path := range slices.Sorted(maps.Keys(links)) {
+		check(t, os.Symlink(links[path], path))
 	}
 }
 
@@ -113,26 +118,24 @@ func TestDetects(t *testing.T) {
 func TestErrors(t *testing.T) {
 	outside := t.TempDir()
 	writeTree(t, outside, map[string]string{"f": "x"})
-	for name, files := range map[string]map[string]string{
+	rejects(t, map[string]map[string]string{
 		"absolute link outside": {"l": "-> " + filepath.Join(outside, "f")},
 		"relative link outside": {"l": "-> .."},
 		"dangling link outside": {"l": "-> ../missing"},
 		"hidden link outside":   {".l": "-> .."},
 		"link through a link":   {"d/self": "-> .", "l": "-> d/self/../.."},
-		"newline in a name":     {"a\nb": "x"},
-		"newline in a link":     {"a\nb": "-> a"},
-	} {
+	})
+}
+
+// rejects checks that none of the trees can be hashed.
+func rejects(t *testing.T, trees map[string]map[string]string) {
+	t.Helper()
+	for name, files := range trees {
 		dir := filepath.Join(t.TempDir(), "root")
 		writeTree(t, dir, files)
 		if _, err := hashTree(dir); err == nil {
 			t.Errorf("%s: no error", name)
 		}
-	}
-
-	dir := t.TempDir()
-	check(t, syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o644))
-	if _, err := hashTree(dir); err == nil {
-		t.Error("FIFO: no error")
 	}
 }
 

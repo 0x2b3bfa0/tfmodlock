@@ -27,7 +27,7 @@ exec tfmodlock verify -data-dir $WORK/absolute root
 
 -- root/main.tf --
 module "a" {
-  source = "git::file://$WORK/lib?ref=v1"
+  source = "git::file://$SRC/lib?ref=v1"
 }
 -- lib/main.tf --
 output "a" { value = 1 }

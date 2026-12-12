@@ -31,7 +31,7 @@ exec git -C $WORK/nested tag -f v1
 rm .terraform
 exec $TOOL init -input=false -no-color
 ! exec tfmodlock verify
-stderr 'files changed: git::file://'${WORK@R}/nested
+stderr 'files changed: git::file://'${SRC@R}/nested
 ! exec tfmodlock lock
 stderr 'content differs from the lock'
 exec git -C $WORK/nested tag -f v1 HEAD~1
@@ -61,18 +61,18 @@ for i in 1 2 3 4 5; do
 done
 -- root/main.tf --
 module "a" {
-  source = "git::file://$WORK/lib?ref=v1"
+  source = "git::file://$SRC/lib?ref=v1"
 }
 module "b" {
-  source = "git::file://$WORK/lib?ref=v1"
+  source = "git::file://$SRC/lib?ref=v1"
 }
 -- c.tf --
 module "c" {
-  source = "git::file://$WORK/nested?ref=v1"
+  source = "git::file://$SRC/nested?ref=v1"
 }
 -- lib/main.tf --
 module "nested" {
-  source = "git::file://$WORK/nested?ref=v1"
+  source = "git::file://$SRC/nested?ref=v1"
 }
 module "child" {
   source = "./child"

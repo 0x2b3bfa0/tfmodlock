@@ -5,6 +5,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rogpeppe/go-internal/testscript"
@@ -25,6 +27,15 @@ func TestScript(t *testing.T) {
 					e.Setenv("OTHER", tools[1])
 					e.Setenv("CHECKPOINT_DISABLE", "1")
 					e.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+					// Git for Windows rewrites line endings and symlinks
+					// unless told not to, also in the clones init makes.
+					e.Setenv("GIT_CONFIG_COUNT", "2")
+					e.Setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+					e.Setenv("GIT_CONFIG_VALUE_0", "false")
+					e.Setenv("GIT_CONFIG_KEY_1", "core.symlinks")
+					e.Setenv("GIT_CONFIG_VALUE_1", "true")
+					// $WORK as the path of a file:// URL, on every system.
+					e.Setenv("SRC", "/"+strings.TrimPrefix(filepath.ToSlash(e.WorkDir), "/"))
 					for _, who := range []string{"AUTHOR", "COMMITTER"} {
 						e.Setenv("GIT_"+who+"_NAME", "test")
 						e.Setenv("GIT_"+who+"_EMAIL", "test@example.com")

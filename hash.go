@@ -61,7 +61,7 @@ func hashTree(root string) (hashes, error) {
 				return err
 			}
 			entry += symlink
-			targets[entry] = target
+			targets[entry] = filepath.ToSlash(target) // same hash on Windows
 		case !d.Type().IsRegular():
 			return fmt.Errorf("%s: not a file, directory or symlink", path)
 		}

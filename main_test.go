@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -170,8 +171,8 @@ func TestExitCodes(t *testing.T) {
 		expect(t, 1, "lock", root)
 	})
 	t.Run("unreadable file", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root reads everything")
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("cannot make a file unreadable")
 		}
 		root := fixture(t)
 		check(t, os.Chmod(filepath.Join(root, mods, "a/main.tf"), 0))
