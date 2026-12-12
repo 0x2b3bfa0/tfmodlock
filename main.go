@@ -15,8 +15,8 @@ import (
 )
 
 const usage = `usage:
-  tfmodlock lock   [-data-dir DIR] [-keep-git] [-accept-changed] [ROOT]
-  tfmodlock verify [-data-dir DIR] [-keep-git] [ROOT]`
+  tfmodlock lock   [-data-dir DIR] [-accept-changed] [ROOT]
+  tfmodlock verify [-data-dir DIR] [ROOT]`
 
 const (
 	exitOK     = iota
@@ -26,7 +26,7 @@ const (
 
 type options struct {
 	command, root, dataDir string
-	keepGit, acceptChanged bool
+	acceptChanged          bool
 }
 
 // badLock is a lock file that exists but cannot be used.
@@ -63,7 +63,6 @@ func parse(args []string, stderr io.Writer) (options, bool) {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
 	flags.StringVar(&o.dataDir, "data-dir", "", "")
-	flags.BoolVar(&o.keepGit, "keep-git", false, "")
 	if o.command == "lock" {
 		flags.BoolVar(&o.acceptChanged, "accept-changed", false, "")
 	}
@@ -103,13 +102,6 @@ func execute(o options) (string, error) {
 		return "", problems{err.Error(), "if no module is called any more, delete " + lockPath}
 	case err != nil && !errors.Is(err, errNoManifest):
 		return "", err
-	}
-	// .git cannot be hashed, as it differs between downloads, and so module
-	// code must not get to read it.
-	if !o.keepGit {
-		if err := removeGit(pkgs); err != nil {
-			return "", err
-		}
 	}
 	obs, err := observe(pkgs)
 	if err != nil {

@@ -15,7 +15,7 @@ const (
 )
 
 func TestReadRejects(t *testing.T) {
-	good := `{"version": 1, "packages": [{"sources": ["s"], "visible": "h1:a"}]}`
+	good := `{"version": 1, "packages": [{"sources": ["s"], "hash": "h1:a"}]}`
 	read := func(content string) error {
 		path := filepath.Join(t.TempDir(), "lock")
 		check(t, os.WriteFile(path, []byte(content), 0o644))
@@ -30,10 +30,10 @@ func TestReadRejects(t *testing.T) {
 		"no sources":      strings.Replace(good, `["s"]`, `[]`, 1),
 		"no hash":         strings.Replace(good, `h1:a`, ``, 1),
 		"unknown prefix":  strings.Replace(good, `h1:a`, `h2:a`, 1),
-		"unknown hidden":  strings.Replace(good, `"visible"`, `"hidden": "h2:a", "visible"`, 1),
-		"duplicate entry": strings.Replace(good, `}]`, `}, {"sources": ["s"], "visible": "h1:b"}]`, 1),
-		"repeated member": strings.Replace(good, `"visible"`, `"visible": "h1:stale", "visible"`, 1),
-		"member case":     strings.Replace(good, `"visible"`, `"VISIBLE"`, 1),
+		"old format":      strings.Replace(good, `"hash"`, `"visible"`, 1),
+		"duplicate entry": strings.Replace(good, `}]`, `}, {"sources": ["s"], "hash": "h1:b"}]`, 1),
+		"repeated member": strings.Replace(good, `"hash"`, `"hash": "h1:stale", "hash"`, 1),
+		"member case":     strings.Replace(good, `"hash"`, `"HASH"`, 1),
 		"trailing data":   good + good,
 		"trailing brace":  good + "}",
 		"merge conflict":  "<<<<<<< HEAD\n" + good + "\n=======\n" + good + "\n>>>>>>> x\n",
@@ -53,9 +53,9 @@ func TestWriteStable(t *testing.T) {
 		check(t, err)
 		return string(data)
 	}
-	a1 := entry{Sources: []string{"a?x=1&y=2"}, Version: "1", Visible: "h1:a"}
-	a2 := entry{Sources: []string{"a?x=1&y=2"}, Version: "2", Visible: "h1:a"}
-	b := entry{Sources: []string{tf, tofu}, Visible: "h1:b", Hidden: "h1:h"}
+	a1 := entry{Sources: []string{"a?x=1&y=2"}, Version: "1", Hash: "h1:a"}
+	a2 := entry{Sources: []string{"a?x=1&y=2"}, Version: "2", Hash: "h1:a"}
+	b := entry{Sources: []string{tf, tofu}, Hash: "h1:b"}
 	got := write(b, a2, a1)
 	want := `{
   "version": 1,
@@ -65,22 +65,21 @@ func TestWriteStable(t *testing.T) {
         "a?x=1&y=2"
       ],
       "version": "1",
-      "visible": "h1:a"
+      "hash": "h1:a"
     },
     {
       "sources": [
         "a?x=1&y=2"
       ],
       "version": "2",
-      "visible": "h1:a"
+      "hash": "h1:a"
     },
     {
       "sources": [
         "registry.opentofu.org/a/b/c",
         "registry.terraform.io/a/b/c"
       ],
-      "visible": "h1:b",
-      "hidden": "h1:h"
+      "hash": "h1:b"
     }
   ]
 }
@@ -93,8 +92,8 @@ func TestWriteStable(t *testing.T) {
 	}
 }
 
-func locked(version, visible, hidden string, sources ...string) entry {
-	return entry{Sources: sources, Version: version, Visible: visible, Hidden: hidden}
+func locked(version, hash string, sources ...string) entry {
+	return entry{Sources: sources, Version: version, Hash: hash}
 }
 
 func lockOf(entries ...entry) lockFile {
@@ -102,39 +101,33 @@ func lockOf(entries ...entry) lockFile {
 }
 
 func TestVerify(t *testing.T) {
-	lock := lockOf(locked("1", "v", "h", tofu, tf))
-	ok := observed{identity{tf, "1"}, hashes{"v", "h"}}
+	lock := lockOf(locked("1", "h", tofu, tf))
+	ok := observed{identity{tf, "1"}, "h"}
 	if got := verify(lock, []observed{ok}); got != nil {
 		t.Errorf("pass: %v", got)
 	}
-	// Each case: what is installed, and a word every problem list must contain.
 	for name, obs := range map[string][]observed{
 		"removed":            {},
-		"added":              {ok, {identity{source: "other"}, hashes{"v", ""}}},
-		"visible changed":    {{identity{tf, "1"}, hashes{"w", "h"}}},
-		"hidden disappeared": {{identity{tf, "1"}, hashes{"v", ""}}},
-		"hidden changed":     {{identity{tf, "1"}, hashes{"v", "i"}}},
-		"version changed":    {{identity{tf, "2"}, hashes{"v", "h"}}},
-		"address not listed": {{identity{custom, "1"}, hashes{"v", "h"}}},
+		"added":              {ok, {identity{source: "other"}, "h"}},
+		"changed":            {{identity{tf, "1"}, "i"}},
+		"version changed":    {{identity{tf, "2"}, "h"}},
+		"address not listed": {{identity{custom, "1"}, "h"}},
 	} {
 		if got := verify(lock, obs); len(got) == 0 {
 			t.Errorf("%s: passed", name)
 		}
 	}
-	if got := verify(lockOf(locked("", "v", "", "s")), []observed{{identity{source: "s"}, hashes{"v", "h"}}}); len(got) != 1 {
-		t.Errorf("hidden appeared: %v", got)
-	}
 	if got := verify(lock, nil); len(got) != 1 || !strings.Contains(got[0], "fresh data directory") {
 		t.Errorf("no hint for a stale lock: %v", got)
 	}
-	got := verify(lockOf(locked("", "v", "", "s"), locked("", "v", "", "r")), nil)
+	got := verify(lockOf(locked("", "h", "s"), locked("", "h", "r")), nil)
 	if len(got) != 2 || !strings.Contains(got[0], "s") || !strings.Contains(got[1], "r") {
 		t.Errorf("nothing installed: %v", got)
 	}
 }
 
 func TestUpdate(t *testing.T) {
-	old := lockOf(locked("1", "v", "h", tofu, tf))
+	old := lockOf(locked("1", "h", tofu, tf))
 	for _, c := range []struct {
 		name    string
 		old     lockFile
@@ -142,18 +135,16 @@ func TestUpdate(t *testing.T) {
 		refused bool // without -accept-changed
 		want    lockFile
 	}{
-		{"unchanged keeps both hosts", old, []observed{{identity{tf, "1"}, hashes{"v", "h"}}}, false, old},
-		{"visible changed", old, []observed{{identity{tf, "1"}, hashes{"w", "h"}}}, true, lockOf(locked("1", "w", "h", tf))},
-		{"hidden vanished", old, []observed{{identity{tf, "1"}, hashes{"v", ""}}}, true, lockOf(locked("1", "v", "", tf))},
-		{"hidden appeared", lockOf(locked("1", "v", "", tf)), []observed{{identity{tf, "1"}, hashes{"v", "h"}}}, true, lockOf(locked("1", "v", "h", tf))},
-		{"other host added", lockOf(locked("1", "v", "h", tf)), []observed{{identity{tofu, "1"}, hashes{"v", "h"}}}, false, lockOf(locked("1", "v", "h", tofu, tf))},
-		{"other host differs", lockOf(locked("1", "v", "h", tf)), []observed{{identity{tofu, "1"}, hashes{"w", "h"}}}, true, lockOf(locked("1", "w", "h", tofu))},
-		{"new version", old, []observed{{identity{tf, "2"}, hashes{"w", ""}}}, false, lockOf(locked("2", "w", "", tf))},
-		{"custom host never merged", lockOf(locked("1", "v", "h", tf)), []observed{{identity{custom, "1"}, hashes{"v", "h"}}, {identity{tf, "1"}, hashes{"v", "h"}}}, false,
-			lockOf(locked("1", "v", "h", custom), locked("1", "v", "h", tf))},
-		{"both hosts installed", lockOf(), []observed{{identity{tofu, "1"}, hashes{"v", "h"}}, {identity{tf, "1"}, hashes{"v", "h"}}}, false, old},
-		{"hosts now differ", old, []observed{{identity{tofu, "1"}, hashes{"v", "h"}}, {identity{tf, "1"}, hashes{"w", "h"}}}, true,
-			lockOf(locked("1", "v", "h", tofu), locked("1", "w", "h", tf))},
+		{"unchanged keeps both hosts", old, []observed{{identity{tf, "1"}, "h"}}, false, old},
+		{"changed", old, []observed{{identity{tf, "1"}, "i"}}, true, lockOf(locked("1", "i", tf))},
+		{"other host added", lockOf(locked("1", "h", tf)), []observed{{identity{tofu, "1"}, "h"}}, false, lockOf(locked("1", "h", tofu, tf))},
+		{"other host differs", lockOf(locked("1", "h", tf)), []observed{{identity{tofu, "1"}, "i"}}, true, lockOf(locked("1", "i", tofu))},
+		{"new version", old, []observed{{identity{tf, "2"}, "i"}}, false, lockOf(locked("2", "i", tf))},
+		{"custom host never merged", lockOf(locked("1", "h", tf)), []observed{{identity{custom, "1"}, "h"}, {identity{tf, "1"}, "h"}}, false,
+			lockOf(locked("1", "h", custom), locked("1", "h", tf))},
+		{"both hosts installed", lockOf(), []observed{{identity{tofu, "1"}, "h"}, {identity{tf, "1"}, "h"}}, false, old},
+		{"hosts now differ", old, []observed{{identity{tofu, "1"}, "h"}, {identity{tf, "1"}, "i"}}, true,
+			lockOf(locked("1", "h", tofu), locked("1", "i", tf))},
 		{"removed", old, nil, false, lockOf()},
 	} {
 		got, problems := update(c.old, c.obs, false)

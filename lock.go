@@ -13,11 +13,8 @@ import (
 type entry struct {
 	Sources []string `json:"sources"`
 	Version string   `json:"version,omitempty"`
-	Visible string   `json:"visible"`
-	Hidden  string   `json:"hidden,omitempty"`
+	Hash    string   `json:"hash"`
 }
-
-func (e entry) hashes() hashes { return hashes{e.Visible, e.Hidden} }
 
 type lockFile struct {
 	Version  int     `json:"version"`
@@ -45,9 +42,8 @@ func readLock(path string) (lockFile, error) {
 	}
 	seen := map[identity]bool{}
 	for _, e := range f.Packages {
-		if len(e.Sources) == 0 || !strings.HasPrefix(e.Visible, "h1:") ||
-			e.Hidden != "" && !strings.HasPrefix(e.Hidden, "h1:") {
-			return f, fmt.Errorf("%s: entry %v needs sources and h1: hashes", path, e.Sources)
+		if len(e.Sources) == 0 || !strings.HasPrefix(e.Hash, "h1:") {
+			return f, fmt.Errorf("%s: entry %v needs sources and an h1: hash", path, e.Sources)
 		}
 		for _, source := range e.Sources {
 			id := identity{source, e.Version}
@@ -102,10 +98,8 @@ func verify(f lockFile, obs []observed) problems {
 		switch i := f.find(o.identity); {
 		case i < 0:
 			report("not in the lock", o.identity)
-		case f.Packages[i].Visible != o.visible:
+		case f.Packages[i].Hash != o.hash:
 			report("files changed", o.identity)
-		case f.Packages[i].Hidden != o.hidden:
-			report("hidden files changed", o.identity)
 		}
 	}
 	for _, e := range f.Packages {
@@ -141,7 +135,7 @@ func update(old lockFile, obs []observed, acceptChanged bool) (lockFile, problem
 		sources := []string{o.source}
 		if i := old.find(o.identity, other); i >= 0 {
 			switch e := old.Packages[i]; {
-			case e.hashes() == o.hashes:
+			case e.Hash == o.hash:
 				// Keep the other registry's address, unless it is installed
 				// too and so speaks for itself.
 				if slices.Contains(e.Sources, other.source) && !installed(obs, other) {
@@ -153,12 +147,12 @@ func update(old lockFile, obs []observed, acceptChanged bool) (lockFile, problem
 		}
 
 		// Two installed addresses with the same content share one entry.
-		if i := f.find(o.identity, other); i >= 0 && f.Packages[i].hashes() == o.hashes {
+		if i := f.find(o.identity, other); i >= 0 && f.Packages[i].Hash == o.hash {
 			sources = append(sources, f.Packages[i].Sources...)
 			f.Packages = slices.Delete(f.Packages, i, i+1)
 		}
 		slices.Sort(sources)
-		f.Packages = append(f.Packages, entry{slices.Compact(sources), o.version, o.visible, o.hidden})
+		f.Packages = append(f.Packages, entry{slices.Compact(sources), o.version, o.hash})
 	}
 	return f, refused
 }

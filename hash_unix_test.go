@@ -16,7 +16,7 @@ func TestUnixErrors(t *testing.T) {
 
 	dir := t.TempDir()
 	check(t, syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o644))
-	if _, err := hashTree(dir); err == nil {
+	if _, err := hashPackage(dir); err == nil {
 		t.Error("FIFO: no error")
 	}
 }

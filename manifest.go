@@ -103,6 +103,10 @@ func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 		inside := err == nil && filepath.IsLocal(rel) && rel != "."
 		name, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 		if inside {
+			// Dot files are deleted, so a module must not be one.
+			if strings.Contains(filepath.ToSlash(rel), "/.") {
+				return nil, fmt.Errorf("module %s: %s is in a dot directory, which cannot be locked", c.Key, dir)
+			}
 			referenced[name] = true
 		}
 		if isLocal(c.Source) {

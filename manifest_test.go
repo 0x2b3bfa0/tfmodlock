@@ -87,6 +87,7 @@ func TestRejects(t *testing.T) {
 		"no record for dir":    writeRoot(t, []call{{"a.child", "./child", "", mods + "a/child"}}, map[string]string{mods + "a/child/f": ""}),
 		"local record for dir": writeRoot(t, []call{{"a", "./x", "", mods + "a"}}, files),
 		"another key's dir":    writeRoot(t, []call{a, {"b", "git::y", "", mods + "a"}}, files),
+		"dot directory":        writeRoot(t, []call{{"a", "git::x", "", mods + "a/.sub"}}, map[string]string{mods + "a/.sub/f": ""}),
 		"missing dir":          writeRoot(t, []call{a}, nil),
 		"file as dir":          writeRoot(t, []call{a}, map[string]string{mods + "a": ""}),
 		"invalid JSON":         writeRoot(t, nil, map[string]string{mods + "modules.json": "{"}),

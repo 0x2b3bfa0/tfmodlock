@@ -27,18 +27,18 @@ tfmodlock verify
 ```
 
 ```
-tfmodlock lock   [-data-dir DIR] [-keep-git] [-accept-changed] [ROOT]
-tfmodlock verify [-data-dir DIR] [-keep-git] [ROOT]
+tfmodlock lock   [-data-dir DIR] [-accept-changed] [ROOT]
+tfmodlock verify [-data-dir DIR] [ROOT]
 ```
 
 `ROOT` defaults to `.`. The data directory is `-data-dir`, else `TF_DATA_DIR`,
 else `.terraform`; relative paths start at `ROOT`.
 
-Both commands **delete everything named `.git`** inside downloaded packages.
-Its contents differ between downloads, so they cannot be hashed, yet module code
-could read them. A module that runs Git in its own directory will then find
-_your_ repository instead. Pass `-keep-git` to leave `.git` alone. Run `verify`
-again after anything that downloads modules, such as `init -upgrade`.
+Both commands **delete every file and directory whose name starts with a dot**
+inside downloaded packages, including `.git`. A module that reads one of them
+fails to plan; one that runs Git in its own directory finds _your_ repository
+instead. Run `verify` again after anything that downloads modules, such as
+`init -upgrade`.
 
 If you remove the last module call, delete `tfmodlock.json`.
 
@@ -65,8 +65,7 @@ One `tfmodlock.json` per root module, with stable ordering so diffs stay small:
         "registry.terraform.io/cloudposse/label/null"
       ],
       "version": "0.25.0",
-      "visible": "h1:...",
-      "hidden": "h1:..."
+      "hash": "h1:..."
     }
   ]
 }
@@ -82,44 +81,37 @@ while their content is identical.
 `init` lists every module call in `.terraform/modules/modules.json` and
 downloads each package below `.terraform/modules`. `tfmodlock` hashes each
 package **as a whole**, not only the `//subdir` that is called, because code can
-reach the rest with `../`. Apart from deleting `.git`, it only reads the data
+reach the rest with `../`. Apart from deleting dot files, it only reads the data
 directory. It never uses the network and never runs Terraform. Local modules of
 your own configuration are not locked.
 
 The first call to a package gets the full download. Later calls get a
 [copy without dot files](https://github.com/hashicorp/terraform/blob/v1.15.3/internal/copy/copy_dir.go)
 ([OpenTofu does the same](https://github.com/opentofu/opentofu/blob/main/internal/copy/copy_dir.go)),
-and which call comes first varies between runs. So each package has two hashes:
+and which call comes first varies between runs. `.git` differs between downloads
+too. Deleting all dot files makes every copy the same, so what a module can read
+no longer depends on that order.
 
-- `visible`: files without a dot-prefixed path component. Every
-  copy must match it.
-- `hidden`: the rest, except `.git`. A copy has all of them or none, and at
-  least one copy must have them.
-
-Hashes are the `h1:` hashes of Go's `go.sum`, computed with
-[`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash) over file
-names and contents. (`dirhash.HashDir` would not do: it gives one hash, includes
-`.git` and follows symlinks.)
+Each hash is what
+[`dirhash.HashDir`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#HashDir)
+returns for the cleaned package, with an empty prefix: the `h1:` hash of Go's
+`go.sum`, over file names and contents.
 
 Besides changed, added and removed packages, it fails on:
 
 - symlinks inside a package, and other files that are not regular files or
   directories,
 - names that differ only in case,
+- local sources that `init` links to (absolute and `file://` paths), and modules
+  in a dot directory,
 - anything unexpected in `.terraform/modules`,
 - copies of a package that differ.
 
-Neither [Terraform](https://github.com/hashicorp/terraform) nor
-[OpenTofu](https://github.com/opentofu/opentofu) reads `.git` in installed
-modules, as far as a review of the source of Terraform 1.15.3 and OpenTofu could
-tell, so deleting it does not affect them. The deletion never follows symlinks:
-a local source that `init` links to, rather than copies, keeps your `.git`.
+The deletion never follows symlinks, so it stays inside the downloaded packages.
 
 ## Limitations
 
 - The first `lock` trusts what was downloaded.
-- `.git` is not hashed. With `-keep-git`, or for a local source that `init`
-  links to instead of copying, a module that reads files from it is not covered.
 - Permissions are ignored: a change to an executable bit goes unnoticed.
 - There is no public checksum log as in Go, and `init` produces the files under
   your own Git settings.
@@ -139,10 +131,6 @@ a local source that `init` links to, rather than copies, keeps your `.git`.
 - Run after a fresh `init`. A reused data directory can report false
   differences, and `init` keeps removed module calls in it, so `lock` would
   keep them too.
-- Do not call one module both by its registry address and by the Git URL that
-  the registry resolves to, even from inside another module. `init` downloads
-  it once and puts the hidden files under only one of the two, at random, so
-  `verify` fails intermittently.
 
 ## Development
 

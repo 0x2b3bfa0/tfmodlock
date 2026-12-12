@@ -16,11 +16,11 @@ exec git tag v1
 cd ../root
 exec $TOOL init -input=false -no-color
 exec tfmodlock lock
-grep -count=2 '"visible"' tfmodlock.json
-grep '"hidden"' tfmodlock.json
+grep -count=2 '"hash"' tfmodlock.json
+! exists .terraform/modules/a/.hidden .terraform/modules/b/.hidden .terraform/modules/a/.dir
 cp tfmodlock.json $WORK/locked
 
-# Which copy gets the hidden files varies; the result must not.
+# Which copy gets the dot files varies; the result must not.
 exec sh $WORK/reinit.sh
 
 # A moved tag, of a module called by another module.
