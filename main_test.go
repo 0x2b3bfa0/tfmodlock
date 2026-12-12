@@ -193,10 +193,12 @@ func TestKeepGit(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			var data []byte
-			if !d.IsDir() {
-				data, err = os.ReadFile(path)
+			if d.IsDir() {
+				// Windows updates directory times late, so only list them.
+				fmt.Fprintln(&s, path, info.Mode())
+				return nil
 			}
+			data, err := os.ReadFile(path)
 			fmt.Fprintln(&s, path, info.Mode(), info.ModTime(), string(data))
 			return err
 		}))

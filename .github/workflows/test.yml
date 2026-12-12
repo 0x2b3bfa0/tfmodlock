@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
+          check-latest: true # pick up security patch releases
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: 1.15.3
@@ -40,6 +41,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
+          check-latest: true # pick up security patch releases
       - run: go vet -tags integration ./...
       - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags integration ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags integration ./...
