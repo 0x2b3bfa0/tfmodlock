@@ -24,6 +24,7 @@ const (
 	exitError  // usage or runtime error
 )
 
+// options is a parsed command line.
 type options struct {
 	command, root, dataDir string
 	acceptChanged          bool
@@ -36,6 +37,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// run runs a command line and returns the exit code.
 func run(args []string, stdout, stderr io.Writer) int {
 	opts, ok := parse(args, stderr)
 	if !ok {
@@ -87,6 +89,7 @@ func execute(o options) (string, error) {
 	old, err := readLock(lockPath)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && o.command == "lock":
+		// The first lock starts from an empty one.
 	case errors.Is(err, fs.ErrNotExist):
 		return "", fmt.Errorf("no %s: run tfmodlock lock first", lockPath)
 	case err != nil:

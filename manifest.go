@@ -13,11 +13,25 @@ import (
 	"strings"
 )
 
-// identity tells packages apart: a source without subdirectory, at a version.
+// identity tells packages apart: a source without its "//subdir", at a
+// version. Sources that are not from a registry have no version.
 type identity struct{ source, version string }
 
 func (id identity) String() string {
 	return strings.TrimSpace(id.source + " " + id.version)
+}
+
+// alternate returns the module's address on the other tool's default registry,
+// or an identity without source if it is on neither.
+func (id identity) alternate() identity {
+	const tf, tofu = "registry.terraform.io/", "registry.opentofu.org/"
+	if rest, ok := strings.CutPrefix(id.source, tf); ok {
+		return identity{tofu + rest, id.version}
+	}
+	if rest, ok := strings.CutPrefix(id.source, tofu); ok {
+		return identity{tf + rest, id.version}
+	}
+	return identity{version: id.version}
 }
 
 // pkg is a downloaded module package and every directory holding a copy of it.
@@ -29,6 +43,7 @@ type pkg struct {
 // call is a module call as init records it in modules.json.
 type call struct{ Key, Source, Version, Dir string }
 
+// errNoManifest means that init has not run, or found no module calls.
 var errNoManifest = errors.New("no modules.json: run terraform init or tofu init first")
 
 // stripSubdir removes the "//subdir" of a module source, keeping the query.
@@ -47,6 +62,7 @@ func stripSubdir(source string) string {
 	return scheme + path
 }
 
+// isLocal reports whether source is a path in the calling module's package.
 func isLocal(source string) bool {
 	return strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../")
 }
@@ -74,8 +90,18 @@ func readManifest(modules string) ([]call, []os.DirEntry, error) {
 	return manifest.Modules, entries, nil
 }
 
-// loadPackages reads the manifest that init wrote. Relative directories in it
-// are relative to rootDir.
+// within returns the slash-separated path of dir below modules, if it is there.
+func within(modules, dir string) (string, bool) {
+	rel, err := filepath.Rel(modules, dir)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// loadPackages reads the manifest that init wrote and returns the packages it
+// downloaded, checking that nothing else is in the modules directory. Relative
+// directories in the manifest are relative to rootDir.
 func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 	modules, err := filepath.Abs(filepath.Join(dataDir, "modules"))
 	if err != nil {
@@ -87,7 +113,7 @@ func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 	}
 
 	remote := map[string]identity{} // remote calls by key
-	referenced := map[string]bool{} // package directory names
+	used := map[string]bool{}       // package directory names
 	for _, c := range calls {
 		if c.Source == "" {
 			continue // the root module
@@ -99,15 +125,14 @@ func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 		if dir, err = filepath.Abs(dir); err != nil {
 			return nil, err
 		}
-		rel, err := filepath.Rel(modules, dir)
-		inside := err == nil && filepath.IsLocal(rel) && rel != "."
-		name, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		rel, inside := within(modules, dir)
+		name, _, _ := strings.Cut(rel, "/")
 		if inside {
-			// Dot files are deleted, so a module must not be one.
-			if strings.Contains(filepath.ToSlash(rel), "/.") {
+			// Dot files are deleted, so no module may be in one.
+			if strings.Contains(rel, "/.") {
 				return nil, fmt.Errorf("module %s: %s is in a dot directory, which cannot be locked", c.Key, dir)
 			}
-			referenced[name] = true
+			used[name] = true
 		}
 		if isLocal(c.Source) {
 			continue
@@ -119,13 +144,13 @@ func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 	}
 
 	for _, entry := range entries {
-		if name := entry.Name(); name != "modules.json" && !referenced[name] {
+		if name := entry.Name(); name != "modules.json" && !used[name] {
 			return nil, fmt.Errorf("%s is not used by any module: run init on a fresh data directory", filepath.Join(modules, name))
 		}
 	}
 
 	copies := map[identity][]string{}
-	for _, name := range slices.Sorted(maps.Keys(referenced)) {
+	for _, name := range slices.Sorted(maps.Keys(used)) {
 		dir := filepath.Join(modules, name)
 		id, ok := remote[name]
 		if !ok {
@@ -139,7 +164,7 @@ func loadPackages(rootDir, dataDir string) ([]pkg, error) {
 
 	var pkgs []pkg
 	for id, dirs := range copies {
-		pkgs = append(pkgs, pkg{id, dirs})
+		pkgs = append(pkgs, pkg{identity: id, dirs: dirs})
 	}
 	slices.SortFunc(pkgs, func(a, b pkg) int {
 		return cmp.Or(cmp.Compare(a.source, b.source), cmp.Compare(a.version, b.version))

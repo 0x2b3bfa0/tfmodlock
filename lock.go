@@ -10,12 +10,14 @@ import (
 	"strings"
 )
 
+// entry locks one package, under every address it was installed from.
 type entry struct {
 	Sources []string `json:"sources"`
 	Version string   `json:"version,omitempty"`
 	Hash    string   `json:"hash"`
 }
 
+// lockFile is the content of tfmodlock.json.
 type lockFile struct {
 	Version  int     `json:"version"`
 	Packages []entry `json:"packages"`
@@ -26,6 +28,7 @@ type problems []string
 
 func (p problems) Error() string { return strings.Join(p, "\n") }
 
+// readLock reads and validates a lock file.
 func readLock(path string) (lockFile, error) {
 	var f lockFile
 	data, err := os.ReadFile(path)
@@ -42,7 +45,7 @@ func readLock(path string) (lockFile, error) {
 	}
 	seen := map[identity]bool{}
 	for _, e := range f.Packages {
-		if len(e.Sources) == 0 || !strings.HasPrefix(e.Hash, "h1:") {
+		if len(e.Sources) == 0 || slices.Contains(e.Sources, "") || !strings.HasPrefix(e.Hash, "h1:") {
 			return f, fmt.Errorf("%s: entry %v needs sources and an h1: hash", path, e.Sources)
 		}
 		for _, source := range e.Sources {
@@ -56,6 +59,7 @@ func readLock(path string) (lockFile, error) {
 	return f, nil
 }
 
+// writeLock writes a lock file, sorted so that diffs stay small.
 func writeLock(path string, f lockFile) error {
 	for _, e := range f.Packages {
 		slices.Sort(e.Sources)
@@ -84,6 +88,7 @@ func (f lockFile) find(ids ...identity) int {
 	return -1
 }
 
+// installed reports whether the package id is among those observed.
 func installed(obs []observed, id identity) bool {
 	return slices.ContainsFunc(obs, func(o observed) bool { return o.identity == id })
 }
@@ -110,19 +115,6 @@ func verify(f lockFile, obs []observed) problems {
 		}
 	}
 	return found
-}
-
-// alternate returns the module's address on the other tool's default registry,
-// or no source if it is on neither.
-func (id identity) alternate() identity {
-	const tf, tofu = "registry.terraform.io/", "registry.opentofu.org/"
-	if rest, ok := strings.CutPrefix(id.source, tf); ok {
-		return identity{tofu + rest, id.version}
-	}
-	if rest, ok := strings.CutPrefix(id.source, tofu); ok {
-		return identity{tf + rest, id.version}
-	}
-	return identity{version: id.version}
 }
 
 // update returns the lock for what is installed, and the changes it refuses

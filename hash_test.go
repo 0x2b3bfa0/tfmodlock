@@ -1,45 +1,12 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
-	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 )
-
-func check(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-// writeTree writes files under dir. Content "-> target" makes a symlink.
-func writeTree(t *testing.T, dir string, files map[string]string) {
-	t.Helper()
-	check(t, os.MkdirAll(dir, 0o755))
-	links := map[string]string{}
-	for name, content := range files {
-		path := filepath.Join(dir, name)
-		check(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		if target, ok := strings.CutPrefix(content, "-> "); ok {
-			links[path] = target
-		} else {
-			check(t, os.WriteFile(path, []byte(content), 0o644))
-		}
-	}
-	// Windows needs a link's target to exist to tell a directory link apart.
-	for _, path := range slices.Sorted(maps.Keys(links)) {
-		check(t, os.Symlink(links[path], path))
-	}
-}
 
 func hashOf(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -48,16 +15,6 @@ func hashOf(t *testing.T, files map[string]string) string {
 	got, err := hashPackage(dir)
 	check(t, err)
 	return got
-}
-
-// h1 computes by hand the hash of name/content pairs given in name order.
-func h1(pairs ...string) string {
-	var summary strings.Builder
-	for pair := range slices.Chunk(pairs, 2) {
-		fmt.Fprintf(&summary, "%x  %s\n", sha256.Sum256([]byte(pair[1])), pair[0])
-	}
-	sum := sha256.Sum256([]byte(summary.String()))
-	return "h1:" + base64.StdEncoding.EncodeToString(sum[:])
 }
 
 func TestKnownVector(t *testing.T) {
@@ -186,7 +143,7 @@ func TestObserveCopies(t *testing.T) {
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{"bare/f": "x", "full/f": "x", "full/.h": "y", "other/f": "z"})
 	observeDirs := func(names ...string) ([]observed, error) {
-		p := pkg{identity: identity{"s", "1"}}
+		p := pkg{source: "s", version: "1"}
 		for _, name := range names {
 			p.dirs = append(p.dirs, filepath.Join(dir, name))
 		}
@@ -194,7 +151,7 @@ func TestObserveCopies(t *testing.T) {
 	}
 	got, err := observeDirs("bare", "full")
 	check(t, err)
-	if want := []observed{{identity{"s", "1"}, h1("f", "x")}}; !reflect.DeepEqual(got, want) {
+	if want := []observed{found("s", "1", h1("f", "x"))}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 	if _, err := observeDirs("bare", "other"); err == nil {

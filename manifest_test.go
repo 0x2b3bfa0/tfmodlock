@@ -1,9 +1,7 @@
 package main
 
 import (
-	"encoding/json/v2"
 	"errors"
-	"maps"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -23,24 +21,9 @@ func TestStripSubdir(t *testing.T) {
 	}
 }
 
-// writeRoot makes a root with the given manifest records and extra files.
-// Relative Dirs are relative to the root, as init writes them.
-func writeRoot(t *testing.T, records []call, files map[string]string) string {
-	t.Helper()
-	root := t.TempDir()
-	data, err := json.Marshal(map[string]any{"Modules": append([]call{{Dir: "."}}, records...)})
-	check(t, err)
-	all := map[string]string{".terraform/modules/modules.json": string(data)}
-	maps.Copy(all, files)
-	writeTree(t, root, all)
-	return root
-}
-
 func load(root string) ([]pkg, error) {
 	return loadPackages(root, filepath.Join(root, ".terraform"))
 }
-
-const mods = ".terraform/modules/"
 
 func TestGroupsCalls(t *testing.T) {
 	root := writeRoot(t, []call{
@@ -51,8 +34,8 @@ func TestGroupsCalls(t *testing.T) {
 	got, err := load(root)
 	check(t, err)
 	want := []pkg{
-		{identity{"r.io/a/b/c", "1.0.0"}, []string{filepath.Join(root, mods, "a"), filepath.Join(root, mods, "b")}},
-		{identity{"r.io/a/b/c", "2.0.0"}, []string{filepath.Join(root, mods, "c")}},
+		{source: "r.io/a/b/c", version: "1.0.0", dirs: []string{filepath.Join(root, mods, "a"), filepath.Join(root, mods, "b")}},
+		{source: "r.io/a/b/c", version: "2.0.0", dirs: []string{filepath.Join(root, mods, "c")}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
