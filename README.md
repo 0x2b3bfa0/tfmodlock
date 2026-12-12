@@ -11,8 +11,7 @@ It does not lock providers (`.terraform.lock.hcl` does), scan what modules do,
 download anything or update versions.
 
 > [!NOTE]
-> This whole project was coded with Claude Sonnet 5.5 in Claude Code, and Claude
-> Opus 5.5 reviewed its first version.
+> This whole project was coded with Claude Opus 5.5.
 
 ## Usage
 
