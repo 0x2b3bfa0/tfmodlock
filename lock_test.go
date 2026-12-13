@@ -14,95 +14,53 @@ const (
 	custom = "registry.example.com/a/b/c"
 )
 
-func TestReadRejects(t *testing.T) {
-	good := `{"version": 1, "packages": [{"sources": ["s"], "hash": "h1:a"}]}`
-	read := func(content string) error {
-		path := filepath.Join(t.TempDir(), "lock")
-		check(t, os.WriteFile(path, []byte(content), 0o644))
-		_, err := readLock(path)
-		return err
-	}
-	check(t, read(good))
-	for name, content := range map[string]string{
-		"empty file":      "",
-		"unknown field":   strings.Replace(good, `"version"`, `"x": 1, "version"`, 1),
-		"unknown version": strings.Replace(good, `"version": 1`, `"version": 2`, 1),
-		"no sources":      strings.Replace(good, `["s"]`, `[]`, 1),
-		"empty source":    strings.Replace(good, `["s"]`, `["s", ""]`, 1),
-		"no hash":         strings.Replace(good, `h1:a`, ``, 1),
-		"unknown prefix":  strings.Replace(good, `h1:a`, `h2:a`, 1),
-		"old format":      strings.Replace(good, `"hash"`, `"visible"`, 1),
-		"duplicate entry": strings.Replace(good, `}]`, `}, {"sources": ["s"], "hash": "h1:b"}]`, 1),
-		"repeated member": strings.Replace(good, `"hash"`, `"hash": "h1:stale", "hash"`, 1),
-		"member case":     strings.Replace(good, `"hash"`, `"HASH"`, 1),
-		"trailing data":   good + good,
-		"trailing brace":  good + "}",
-		"merge conflict":  "<<<<<<< HEAD\n" + good + "\n=======\n" + good + "\n>>>>>>> x\n",
-	} {
-		if read(content) == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
+func TestWriteThenRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), lockName)
+	f := lockOf(locked("a?x=1&y=2", "", "h1:a"), locked(tf, "1.0.0", "h1:b"))
+	check(t, writeLock(path, f))
+	want := lockHeader + `
+module "a?x=1&y=2" {
+  hashes = ["h1:a"]
 }
 
-func TestWriteStable(t *testing.T) {
-	dir := t.TempDir()
-	write := func(packages ...entry) string {
-		path := filepath.Join(dir, "lock")
-		check(t, writeLock(path, lockFile{Version: 1, Packages: packages}))
-		data, err := os.ReadFile(path)
-		check(t, err)
-		return string(data)
-	}
-	a1 := entry{Sources: []string{"a?x=1&y=2"}, Version: "1", Hash: "h1:a"}
-	a2 := entry{Sources: []string{"a?x=1&y=2"}, Version: "2", Hash: "h1:a"}
-	b := entry{Sources: []string{tf, tofu}, Hash: "h1:b"}
-	got := write(b, a2, a1)
-	want := `{
-  "version": 1,
-  "packages": [
-    {
-      "sources": [
-        "a?x=1&y=2"
-      ],
-      "version": "1",
-      "hash": "h1:a"
-    },
-    {
-      "sources": [
-        "a?x=1&y=2"
-      ],
-      "version": "2",
-      "hash": "h1:a"
-    },
-    {
-      "sources": [
-        "registry.opentofu.org/a/b/c",
-        "registry.terraform.io/a/b/c"
-      ],
-      "hash": "h1:b"
-    }
-  ]
+module "registry.terraform.io/a/b/c" {
+  version = "1.0.0"
+  hashes  = ["h1:b"]
 }
 `
-	if got != want {
+	if got := readFile(t, path); got != want {
 		t.Errorf("got:\n%s", got)
 	}
-	if got := write(); got != "{\n  \"version\": 1,\n  \"packages\": []\n}\n" {
+	got, err := readLock(path)
+	check(t, err)
+	if !reflect.DeepEqual(got, f) {
+		t.Errorf("read %+v, want %+v", got, f)
+	}
+
+	check(t, writeLock(path, lockOf()))
+	if got := readFile(t, path); got != lockHeader {
 		t.Errorf("empty lock:\n%s", got)
 	}
 }
 
-func locked(version, hash string, sources ...string) entry {
-	return entry{Sources: sources, Version: version, Hash: hash}
+func TestReadRejectsUnparseable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), lockName)
+	check(t, os.WriteFile(path, []byte("<<<<<<< HEAD\n"), 0o644))
+	if _, err := readLock(path); err == nil {
+		t.Error("merge conflict: no error")
+	}
+}
+
+func locked(source, version, hash string) entry {
+	return entry{Source: source, Version: version, Hashes: []string{hash}}
 }
 
 func lockOf(entries ...entry) lockFile {
-	return lockFile{Version: 1, Packages: append([]entry{}, entries...)}
+	return lockFile{Modules: entries}
 }
 
 func TestVerify(t *testing.T) {
-	lock := lockOf(locked("1", "h", tofu, tf))
+	lock := lockOf(locked(tofu, "1", "h"), locked(tf, "1", "h"))
 	ok := found(tf, "1", "h")
 	if got := verify(lock, []observed{ok}); got != nil {
 		t.Errorf("pass: %v", got)
@@ -118,17 +76,16 @@ func TestVerify(t *testing.T) {
 			t.Errorf("%s: passed", name)
 		}
 	}
-	if got := verify(lock, nil); len(got) != 1 || !strings.Contains(got[0], "fresh data directory") {
+	if got := verify(lockOf(locked(tf, "1", "h")), nil); len(got) != 1 || !strings.Contains(got[0], "fresh data directory") {
 		t.Errorf("no hint for a stale lock: %v", got)
 	}
-	got := verify(lockOf(locked("", "h", "s"), locked("", "h", "r")), nil)
-	if len(got) != 2 || !strings.Contains(got[0], "s") || !strings.Contains(got[1], "r") {
-		t.Errorf("nothing installed: %v", got)
+	if got := verify(lockOf(), nil); got != nil {
+		t.Errorf("nothing locked or installed: %v", got)
 	}
 }
 
 func TestUpdate(t *testing.T) {
-	old := lockOf(locked("1", "h", tofu, tf))
+	old := lockOf(locked(tofu, "1", "h"), locked(tf, "1", "h"))
 	for _, c := range []struct {
 		name    string
 		old     lockFile
@@ -137,15 +94,15 @@ func TestUpdate(t *testing.T) {
 		want    lockFile
 	}{
 		{"unchanged keeps both hosts", old, []observed{found(tf, "1", "h")}, false, old},
-		{"changed", old, []observed{found(tf, "1", "i")}, true, lockOf(locked("1", "i", tf))},
-		{"other host added", lockOf(locked("1", "h", tf)), []observed{found(tofu, "1", "h")}, false, lockOf(locked("1", "h", tofu, tf))},
-		{"other host differs", lockOf(locked("1", "h", tf)), []observed{found(tofu, "1", "i")}, true, lockOf(locked("1", "i", tofu))},
-		{"new version", old, []observed{found(tf, "2", "i")}, false, lockOf(locked("2", "i", tf))},
-		{"custom host never merged", lockOf(locked("1", "h", tf)), []observed{found(custom, "1", "h"), found(tf, "1", "h")}, false,
-			lockOf(locked("1", "h", custom), locked("1", "h", tf))},
+		{"changed", old, []observed{found(tf, "1", "i")}, true, lockOf(locked(tf, "1", "i"))},
+		{"other host added", lockOf(locked(tf, "1", "h")), []observed{found(tofu, "1", "h")}, false, old},
+		{"other host differs", lockOf(locked(tf, "1", "h")), []observed{found(tofu, "1", "i")}, true, lockOf(locked(tofu, "1", "i"))},
+		{"new version", old, []observed{found(tf, "2", "i")}, false, lockOf(locked(tf, "2", "i"))},
+		{"custom host kept apart", lockOf(locked(tf, "1", "h")), []observed{found(custom, "1", "h"), found(tf, "1", "h")}, false,
+			lockOf(locked(custom, "1", "h"), locked(tf, "1", "h"))},
 		{"both hosts installed", lockOf(), []observed{found(tofu, "1", "h"), found(tf, "1", "h")}, false, old},
 		{"hosts now differ", old, []observed{found(tofu, "1", "h"), found(tf, "1", "i")}, true,
-			lockOf(locked("1", "h", tofu), locked("1", "i", tf))},
+			lockOf(locked(tofu, "1", "h"), locked(tf, "1", "i"))},
 		{"removed", old, nil, false, lockOf()},
 	} {
 		got, problems := update(c.old, c.obs, false)

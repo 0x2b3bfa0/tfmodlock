@@ -50,11 +50,11 @@ func TestLockThenVerify(t *testing.T) {
 	if out := expect(t, 1, "verify", root); !strings.Contains(out, source) {
 		t.Errorf("source not named:\n%s", out)
 	}
-	before := readFile(t, filepath.Join(root, "tfmodlock.json"))
+	before := readFile(t, filepath.Join(root, lockName))
 	if out := expect(t, 1, "lock", root); !strings.Contains(out, "-accept-changed") {
 		t.Errorf("no hint:\n%s", out)
 	}
-	if readFile(t, filepath.Join(root, "tfmodlock.json")) != before {
+	if readFile(t, filepath.Join(root, lockName)) != before {
 		t.Error("refused lock was written")
 	}
 	expect(t, 0, "lock", "-accept-changed", root)
@@ -62,13 +62,17 @@ func TestLockThenVerify(t *testing.T) {
 }
 
 func TestNoLockFile(t *testing.T) {
-	expect(t, 1, "verify", fixture(t))
+	if out := expect(t, 1, "verify", fixture(t)); !strings.Contains(out, "not in the lock") {
+		t.Errorf("no reason:\n%s", out)
+	}
+	t.Setenv("TF_DATA_DIR", "")
+	expect(t, 0, "verify", t.TempDir()) // nothing locked, nothing installed
 }
 
 func TestBeforeInit(t *testing.T) {
 	root := fixture(t)
 	expect(t, 0, "lock", root)
-	lock := filepath.Join(root, "tfmodlock.json")
+	lock := filepath.Join(root, lockName)
 	before := readFile(t, lock)
 	check(t, os.RemoveAll(filepath.Join(root, ".terraform")))
 	for _, args := range [][]string{{"verify", root}, {"lock", root}, {"lock", "-accept-changed", root}} {
@@ -90,7 +94,7 @@ func TestNoModules(t *testing.T) {
 	root := t.TempDir()
 	expect(t, 0, "lock", root)
 	expect(t, 0, "verify", root)
-	if got := readFile(t, filepath.Join(root, "tfmodlock.json")); !strings.Contains(got, `"packages": []`) {
+	if got := readFile(t, filepath.Join(root, lockName)); got != lockHeader {
 		t.Errorf("lock:\n%s", got)
 	}
 }
@@ -108,7 +112,7 @@ func TestDataDir(t *testing.T) {
 	lockWith := func(content string, args ...string) string {
 		t.Helper()
 		expect(t, 0, slices.Concat([]string{"lock", "-accept-changed"}, args, []string{root})...)
-		got := readFile(t, filepath.Join(root, "tfmodlock.json"))
+		got := readFile(t, filepath.Join(root, lockName))
 		if !strings.Contains(got, h1("main.tf", content)) {
 			t.Errorf("%v: did not hash %q", args, content)
 		}
@@ -151,7 +155,7 @@ func TestExitCodes(t *testing.T) {
 		"stray entry": {1, map[string]string{mods + "stray": ""}},
 		"symlink":     {1, map[string]string{mods + "a/l": "-> main.tf"}},
 		"unparseable": {1, map[string]string{mods + "modules.json": "{"}},
-		"bad lock":    {2, map[string]string{"tfmodlock.json": "{"}},
+		"bad lock":    {2, map[string]string{lockName: "{"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := fixture(t)

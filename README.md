@@ -19,7 +19,7 @@ download anything or update versions.
 go install github.com/0x2b3bfa0/tfmodlock@latest
 
 terraform init          # or: tofu init
-tfmodlock lock          # writes tfmodlock.json; commit it
+tfmodlock lock          # writes .tfmodlock.hcl; commit it
 ```
 
 In CI, on a fresh checkout:
@@ -48,7 +48,8 @@ fails to plan; one that runs Git in its own directory finds _your_ repository
 instead. Run `verify` again after anything that downloads modules, such as
 `init -upgrade`.
 
-If you remove the last module call, delete `tfmodlock.json`.
+Without a lock file nothing is locked, so `verify` passes only if no module is
+downloaded. If you remove the last module call, delete `.tfmodlock.hcl`.
 
 After upgrading a module, run `lock` again. If the content changed while the
 source and version did not, `lock` refuses unless you pass `-accept-changed`.
@@ -61,29 +62,29 @@ Exit codes: `0` ok, `1` verification failed, `2` usage or runtime error.
 
 ## The lock file
 
-One `tfmodlock.json` per root module, with stable ordering so diffs stay small:
+One `.tfmodlock.hcl` per root module, in the style of `.terraform.lock.hcl`,
+sorted so that diffs stay small:
 
-```json
-{
-  "version": 1,
-  "packages": [
-    {
-      "sources": [
-        "registry.opentofu.org/cloudposse/label/null",
-        "registry.terraform.io/cloudposse/label/null"
-      ],
-      "version": "0.25.0",
-      "hash": "h1:..."
-    }
-  ]
+```hcl
+# This file is maintained automatically by "tfmodlock lock".
+# Manual edits may be lost in future updates.
+
+module "registry.opentofu.org/cloudposse/label/null" {
+  version = "0.25.0"
+  hashes  = ["h1:..."]
+}
+
+module "registry.terraform.io/cloudposse/label/null" {
+  version = "0.25.0"
+  hashes  = ["h1:..."]
 }
 ```
 
-A package is a source (without any `//subdir`) at a version; non-registry sources
-have no `version`. `sources` lists every address it has been locked under, with
-the registry host as `init` records it, minus any credentials: the user and
-password of a URL, and the `sshkey` and `aws_*` parameters of go-getter. The two
-default hosts share an entry only while their content is identical.
+Each block locks a package: a source (without any `//subdir`) at a version, as
+`init` records it; non-registry sources have no `version`. Credentials are left
+out: the user and password of a URL, and the `sshkey` and `aws_*` parameters of
+go-getter. The address of a package on the other tool's default registry stays
+in the lock while its content is identical.
 
 ## How it works
 

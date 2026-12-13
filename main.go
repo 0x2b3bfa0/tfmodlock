@@ -85,14 +85,10 @@ func parse(args []string, stderr io.Writer) (options, bool) {
 
 // execute runs a command and returns what to report on success.
 func execute(o options) (string, error) {
-	lockPath := filepath.Join(o.root, "tfmodlock.json")
+	lockPath := filepath.Join(o.root, lockName)
 	old, err := readLock(lockPath)
-	switch {
-	case errors.Is(err, fs.ErrNotExist) && o.command == "lock":
-		// The first lock starts from an empty one.
-	case errors.Is(err, fs.ErrNotExist):
-		return "", fmt.Errorf("no %s: run tfmodlock lock first", lockPath)
-	case err != nil:
+	// No lock file locks nothing, which verifies only if nothing is installed.
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", badLock{err}
 	}
 
@@ -100,7 +96,7 @@ func execute(o options) (string, error) {
 	// Without a manifest nothing is installed, which is only fine if nothing
 	// is locked either.
 	switch {
-	case errors.Is(err, errNoManifest) && len(old.Packages) > 0:
+	case errors.Is(err, errNoManifest) && len(old.Modules) > 0:
 		// A configuration without module calls has no manifest either.
 		return "", problems{err.Error(), "if no module is called any more, delete " + lockPath}
 	case err != nil && !errors.Is(err, errNoManifest):
@@ -124,7 +120,7 @@ func execute(o options) (string, error) {
 	if err := writeLock(lockPath, f); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%d packages locked in %s", len(f.Packages), lockPath), nil
+	return fmt.Sprintf("%d packages locked in %s", len(obs), lockPath), nil
 }
 
 // exitCode tells a failed verification apart from a failure to verify: the

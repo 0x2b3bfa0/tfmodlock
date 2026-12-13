@@ -12,7 +12,7 @@ cd $WORK/root
 exec $TOOL init -input=false -no-color
 cd $WORK
 exec tfmodlock lock root
-cp root/tfmodlock.json relative.json
+cp root/.tfmodlock.hcl relative.json
 env TF_DATA_DIR=
 exec tfmodlock verify -data-dir data root
 
@@ -21,7 +21,7 @@ cd $WORK/root
 exec $TOOL init -input=false -no-color
 cd $WORK
 exec tfmodlock lock root
-cmp root/tfmodlock.json relative.json
+cmp root/.tfmodlock.hcl relative.json
 env TF_DATA_DIR=
 exec tfmodlock verify -data-dir $WORK/absolute root
 

@@ -16,9 +16,9 @@ exec git tag v1
 cd ../root
 exec $TOOL init -input=false -no-color
 exec tfmodlock lock
-grep -count=2 '"hash"' tfmodlock.json
+grep -count=2 '^module ' .tfmodlock.hcl
 ! exists .terraform/modules/a/.hidden .terraform/modules/b/.hidden .terraform/modules/a/.dir
-cp tfmodlock.json $WORK/locked
+cp .tfmodlock.hcl $WORK/locked
 
 # Which copy gets the dot files varies; the result must not.
 exec sh $WORK/reinit.sh
@@ -56,7 +56,7 @@ for i in 1 2 3 4 5; do
 	$TOOL init -input=false -no-color
 	tfmodlock verify
 	tfmodlock lock
-	cmp tfmodlock.json "$WORK/locked"
+	cmp .tfmodlock.hcl "$WORK/locked"
 done
 -- root/main.tf --
 module "a" {
